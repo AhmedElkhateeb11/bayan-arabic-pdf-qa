@@ -147,7 +147,7 @@ display(pd.crosstab(E.question_type, E.split, margins=True))
 # | Retrieval | **nDCG@10** | Rank-aware and handles several relevant passages (multi-passage questions) |
 # | Retrieval | **Precision@5**, **Full-Recall@10** | Share of useful passages in the context; whether *all* supporting passages are found |
 # | Answer | **Exact Match**, **token F1** (Arabic-normalised: diacritics, alef/ya/ta-marbuta, article ال) | Standard SQuAD/ARCD/MLQA answer-overlap metrics |
-# | Answer | **Answer recall** (share of the gold span's words in the answer) | Generated answers are sentences; this checks the answer is *in* them |
+# | Answer | **Answer recall** (share of the reference answer's words found in the generated answer) | Generated answers are sentences; this checks the answer is *in* them |
 # | Answer | **Citation accuracy** (a cited page is a supporting page) | The project's promise is a verifiable page citation |
 # | Answer | **Abstention precision / recall / F1**, false-abstention rate | RQ3: decline unanswerable questions without refusing answerable ones |
 #
@@ -450,13 +450,13 @@ def answer_config(name, rankings=None, k=5, tau=None):
     for i, (_, row) in enumerate(TEST.iterrows()):
         raw = be.ABSTAIN_TEXT if skipped[i] else outs[i]
         ans, abst, cited = rag.parse_answer(raw, pages[i])
-        golds = row.gold_spans + [row.reference_answer]
+        golds = [row.reference_answer]  # evidence spans are whole source sentences, so answers are scored against the short reference
         rows.append(dict(config=name, question_id=row.question_id, question=row.question,
                          question_type=row.question_type, answerable=row.answerable, raw_output=raw, answer=ans,
                          abstained=abst, cited=cited, retrieved_pages=pages[i][:k],
                          EM=be.exact_match(ans, golds) if row.answerable else np.nan,
                          F1=be.token_f1(ans, golds) if row.answerable else np.nan,
-                         answer_recall=be.answer_recall(ans, row.gold_spans) if row.answerable else np.nan,
+                         answer_recall=be.answer_recall(ans, golds) if row.answerable else np.nan,
                          citation_ok=be.citation_correct(cited, row.supporting_pages) if row.answerable and not abst else np.nan))
     return pd.DataFrame(rows)
 
