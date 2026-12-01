@@ -302,10 +302,12 @@ def damaged_word_rate(text: str) -> Tuple[int, int]:
 
 
 def build_corpus(pdf_dir: str, kept_pages: Dict[str, set],
-                 raw_pages: Optional[Dict[str, List[str]]] = None) -> Tuple[List[dict], Dict[str, List[str]]]:
+                 raw_pages: Optional[Dict[str, List[str]]] = None,
+                 passage_words: int = PASSAGE_WORDS) -> Tuple[List[dict], Dict[str, List[str]]]:
     """Re-create corpus-v1 passages from the PDFs and attach the clean view.
     kept_pages: {file: {pdf_page, ...}} from the page-level screening.
-    raw_pages: optional cache {file: [raw page text]} to skip re-extraction."""
+    raw_pages: optional cache {file: [raw page text]} to skip re-extraction.
+    passage_words: target passage length; 120 reproduces corpus v1 (other values are for experiments)."""
     import os
     passages, raw_pages = [], dict(raw_pages or {})
     for file in sorted(kept_pages):
@@ -320,7 +322,7 @@ def build_corpus(pdf_dir: str, kept_pages: Dict[str, set],
         for p in sorted(kept_pages[file]):
             t = texts[p]
             words, flags = t.split(), word_flags(t, boiler)
-            for j, (a, b) in enumerate(chunk_page(t)):
+            for j, (a, b) in enumerate(chunk_page(t, passage_words)):
                 clean, st = clean_passage(words[a:b], flags[a:b])
                 passages.append(dict(passage_id=passage_id(file, p, j), file=file, pdf_page=p,
                                      text_v1=" ".join(words[a:b]), clean_text=clean, **st))
