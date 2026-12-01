@@ -17,6 +17,16 @@ import numpy as np
 Ranking = List[Tuple[int, float]]
 
 
+def _free_cuda():
+    try:
+        import gc
+        import torch
+        gc.collect()
+        torch.cuda.empty_cache()
+    except Exception:
+        pass
+
+
 def _topk(scores: np.ndarray, k: int) -> Ranking:
     k = min(k, scores.shape[0])
     idx = np.argpartition(-scores, k - 1)[:k]
@@ -85,9 +95,18 @@ class DenseRetriever:
             self.E = np.load(cache_path)
             assert self.E.shape[0] == len(passages), "cached embeddings do not match the passage table"
         else:
-            self.E = self.model.encode([passage_prefix + p for p in passages], batch_size=batch_size,
-                                       normalize_embeddings=True, convert_to_numpy=True,
-                                       show_progress_bar=True).astype(np.float32)
+            texts = [passage_prefix + p for p in passages]
+            while True:
+                try:
+                    self.E = self.model.encode(texts, batch_size=batch_size, normalize_embeddings=True,
+                                               convert_to_numpy=True, show_progress_bar=True).astype(np.float32)
+                    break
+                except RuntimeError as e:  # torch.cuda.OutOfMemoryError is a RuntimeError
+                    if "out of memory" not in str(e).lower() or batch_size <= 4:
+                        raise
+                    _free_cuda()
+                    batch_size //= 2
+                    print(f"GPU out of memory: encoding batch reduced to {batch_size}")
             if cache_path:
                 os.makedirs(os.path.dirname(cache_path), exist_ok=True)
                 np.save(cache_path, self.E)
@@ -130,7 +149,16 @@ class CrossEncoderReranker:
         cand = candidates[:top_n]
         if not cand:
             return []
-        scores = self.model.predict([(query, passages[i]) for i, _ in cand], batch_size=self.batch_size,
-                                    show_progress_bar=False)
+        pairs = [(query, passages[i]) for i, _ in cand]
+        while True:
+            try:
+                scores = self.model.predict(pairs, batch_size=self.batch_size, show_progress_bar=False)
+                break
+            except RuntimeError as e:
+                if "out of memory" not in str(e).lower() or self.batch_size <= 2:
+                    raise
+                _free_cuda()
+                self.batch_size //= 2
+                print(f"GPU out of memory: reranking batch reduced to {self.batch_size}")
         order = np.argsort(-np.asarray(scores), kind="stable")
         return [(cand[j][0], float(scores[j])) for j in order]

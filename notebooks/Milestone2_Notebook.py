@@ -31,6 +31,7 @@ if missing:
 
 # %%
 import json, re, time, random, collections
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")  # less GPU memory fragmentation
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -58,8 +59,9 @@ import bayan_rag as rag
 MOCK = os.environ.get("BAYAN_MOCK") == "1"
 SEED = 2026
 random.seed(SEED); np.random.seed(SEED)
-# Set USE_DRIVE_CACHE = True in Colab to keep passage embeddings on Google Drive between sessions (asks for Drive access).
-USE_DRIVE_CACHE = False
+# In Colab, embeddings and generated answers are cached on Google Drive (asks for Drive access once), so a crashed or
+# restarted run resumes where it stopped instead of starting over. Set to False to keep everything in the runtime.
+USE_DRIVE_CACHE = "google.colab" in sys.modules and not MOCK
 CACHE = os.path.join(ROOT, "cache")
 if USE_DRIVE_CACHE:
     from google.colab import drive
@@ -422,17 +424,21 @@ class MockGenerator:
             out.append((hit.group(1)[:200] + " [1]") if hit else be.ABSTAIN_TEXT)
         return out
 
-if not MOCK and DEVICE == "cuda":  # free GPU memory used by the retrievers before loading the LLM
+if not MOCK and DEVICE == "cuda":
+    # All retrieval results are already computed, so the embedding models and the reranker are removed from the GPU
+    # before the LLM is loaded (Qwen2.5-7B needs ~15 GB of a 24 GB L4).
     import gc
     for obj in (m3, m4, m3_raw, m3_60, reranker):
         for attr in ("model", "E"):
             if hasattr(obj, attr):
                 setattr(obj, attr, None)
     gc.collect(); torch.cuda.empty_cache()
+    print(f"GPU memory in use before loading the LLM: {torch.cuda.memory_allocated() / 1e9:.1f} GB")
 
 LLM_NAME = "Qwen/Qwen2.5-7B-Instruct" if GPU_GB >= 20 else "Qwen/Qwen2.5-3B-Instruct"
+GEN_BATCH = 16 if GPU_GB >= 40 else 4   # halved automatically if the GPU still runs out of memory
 gen = MockGenerator() if MOCK else rag.Generator(LLM_NAME, max_new_tokens=200)
-print("answer model:", "mock" if MOCK else LLM_NAME)
+print("answer model:", "mock" if MOCK else LLM_NAME, "| batch:", GEN_BATCH)
 
 def answer_config(name, rankings=None, k=5, tau=None):
     msgs, pages, skipped = [], [], []
@@ -445,7 +451,19 @@ def answer_config(name, rankings=None, k=5, tau=None):
         pages.append([PAGE[j] for j, _ in top])
         msgs.append(rag.rag_messages(q, [CLEAN[j] for j, _ in top]))
     run_idx = [i for i, s in enumerate(skipped) if not s]
-    outs = dict(zip(run_idx, gen.generate([msgs[i] for i in run_idx], batch_size=16)))
+    # answers are cached per configuration (and model), so a restarted run skips configurations already done
+    tag = re.sub(r"[^A-Za-z0-9]+", "_", f"{'mock' if MOCK else LLM_NAME}_{name}")
+    cache_file = os.path.join(CACHE, f"answers_{tag}.json")
+    if os.path.exists(cache_file):
+        saved = json.load(open(cache_file, encoding="utf-8"))
+        outs = {int(k): v for k, v in saved.items()}
+        print(f"{name}: loaded {len(outs)} cached answers")
+    else:
+        t = time.time()
+        outs = dict(zip(run_idx, gen.generate([msgs[i] for i in run_idx], batch_size=GEN_BATCH)))
+        json.dump({str(k): v for k, v in outs.items()}, open(cache_file, "w", encoding="utf-8"), ensure_ascii=False)
+        print(f"{name}: {len(outs)} answers in {time.time() - t:.0f}s")
+    assert set(outs) == set(run_idx), "cached answers do not match this configuration"
     rows = []
     for i, (_, row) in enumerate(TEST.iterrows()):
         raw = be.ABSTAIN_TEXT if skipped[i] else outs[i]

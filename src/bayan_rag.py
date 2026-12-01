@@ -65,14 +65,32 @@ class Generator:
         self.max_new_tokens = max_new_tokens
 
     def generate(self, batches: Sequence[List[Dict[str, str]]], batch_size: int = 8) -> List[str]:
+        """Greedy generation. Prompts are processed longest-first so padding is small, and the batch is halved
+        automatically if the GPU runs out of memory (results do not depend on the batch size)."""
         import torch
-        outs: List[str] = []
-        for i in range(0, len(batches), batch_size):
-            chunk = batches[i:i + batch_size]
-            prompts = [self.tok.apply_chat_template(m, tokenize=False, add_generation_prompt=True) for m in chunk]
-            enc = self.tok(prompts, return_tensors="pt", padding=True).to(self.model.device)
-            with torch.no_grad():
-                gen = self.model.generate(**enc, max_new_tokens=self.max_new_tokens, do_sample=False,
-                                          pad_token_id=self.tok.pad_token_id)
-            outs += self.tok.batch_decode(gen[:, enc["input_ids"].shape[1]:], skip_special_tokens=True)
-        return [o.strip() for o in outs]
+        prompts = [self.tok.apply_chat_template(m, tokenize=False, add_generation_prompt=True) for m in batches]
+        lengths = [len(self.tok(p, add_special_tokens=False)["input_ids"]) for p in prompts]
+        order = sorted(range(len(prompts)), key=lambda i: -lengths[i])
+        outs: Dict[int, str] = {}
+        i, bs = 0, batch_size
+        while i < len(order):
+            idx = order[i:i + bs]
+            enc = self.tok([prompts[j] for j in idx], return_tensors="pt", padding=True).to(self.model.device)
+            try:
+                with torch.no_grad():
+                    gen = self.model.generate(**enc, max_new_tokens=self.max_new_tokens, do_sample=False,
+                                              pad_token_id=self.tok.pad_token_id)
+            except torch.cuda.OutOfMemoryError:
+                del enc
+                torch.cuda.empty_cache()
+                if bs == 1:
+                    raise
+                bs = max(1, bs // 2)
+                print(f"GPU out of memory: generation batch reduced to {bs}")
+                continue
+            for j, text in zip(idx, self.tok.batch_decode(gen[:, enc["input_ids"].shape[1]:],
+                                                          skip_special_tokens=True)):
+                outs[j] = text.strip()
+            del enc, gen
+            i += len(idx)
+        return [outs[j] for j in range(len(prompts))]
