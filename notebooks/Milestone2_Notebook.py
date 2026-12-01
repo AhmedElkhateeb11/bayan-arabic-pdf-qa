@@ -48,6 +48,8 @@ ROOT = find_root()
 if ROOT is None:
     subprocess.run(["git", "clone", "--depth", "1", REPO_URL, "bayan-arabic-pdf-qa"], check=True)
     ROOT = os.path.abspath("bayan-arabic-pdf-qa")
+elif "google.colab" in sys.modules and os.path.isdir(os.path.join(ROOT, ".git")):
+    subprocess.run(["git", "-C", ROOT, "pull", "-q"], check=False)  # a reused runtime gets the latest code
 sys.path.insert(0, os.path.join(ROOT, "src"))
 import bayan_preprocess as bp
 import bayan_eval as be
