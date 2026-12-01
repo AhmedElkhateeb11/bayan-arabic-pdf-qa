@@ -39,7 +39,7 @@ def main(src, xlsx, out):
             if not (r.corrected_question.strip() or r.corrected_answer.strip()):
                 print(f"warning: {q['question_id']} marked edit but nothing corrected")
         q["verification_status"] = "verified" if v == "accept" else "verified_edited"
-        q["verified_by"] = r.assigned_to
+        q["verified_by"] = r.get("checked_by", "") or r.assigned_to
         q["reviewer_notes"] = r.reviewer_notes
         kept.append(q)
     with open(out, "w", encoding="utf-8") as f:
