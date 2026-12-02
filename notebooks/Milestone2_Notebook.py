@@ -9,10 +9,15 @@
 # | Repository | https://github.com/AhmedElkhateeb11/bayan-arabic-pdf-qa |
 # | Corpus | Bayan corpus v1 — 24 Arabic PDFs, 6,729 passages (Milestone 1) |
 #
-# **How to run:** Google Colab → *Runtime → Change runtime type → GPU* (L4 or A100 recommended) → *Run all*.
-# The notebook clones the repository, loads the processed passages and the verified evaluation set, builds every
-# retriever, runs the five experiments and the answer generator, and exports the failure cases. About 40–60 minutes
-# on an A100/L4 GPU; embeddings are cached so a re-run is faster.
+# **How to run:** Google Colab → *Runtime → Change runtime type → GPU* → *Run all*. The notebook clones the
+# repository, loads the processed passages and the verified evaluation set, builds every retriever, runs the five
+# experiments and the answer generator, and exports the failure cases. Embeddings and generated answers are cached on
+# Google Drive, so an interrupted run resumes where it stopped.
+#
+# **The outputs below come from one run on a Colab T4 GPU (16 GB).** On a GPU under 20 GB the notebook uses
+# `Qwen/Qwen2.5-3B-Instruct` as the answer model (7B otherwise), so the reported answers are from the 3B model.
+# Retrieval took about 2 minutes for the test set; answer generation about 1.9 hours on the T4 (5 configurations ×
+# 210 questions). Decoding is greedy, so a re-run on the same GPU type reproduces the same answers.
 #
 # **Contents.** 1 Setup · 2 Data and evaluation protocol · 3 Metrics · 4 Models · 5 Hyperparameter tuning (dev) ·
 # 6 Experiments E1–E5 · 7 Comparative analysis · 8 Failure cases · 9 Conclusions · 10 References · 11 Contributions
@@ -96,13 +101,16 @@ plt.rcParams.update({"figure.dpi": 110, "axes.spines.top": False, "axes.spines.r
 # same pages into 60-word passages for the granularity experiment (E4).
 #
 # **Evaluation set.** About 300 Arabic questions written by a *different* AI model from the corpus alone (so the
-# system builders did not write their own test), then checked by the team against the PDF pages: each question was
-# accepted, corrected or rejected. Every question has a reference answer, exact answer spans, supporting passage IDs
+# system builders did not write their own test), then checked one by one against the text of its supporting passages (for unanswerable
+# questions, the key terms were searched across all 6,729 passages). The check was done by an AI model (Claude), a
+# different model from the one that drafted the set: 292 questions accepted, 8 edited, none rejected
+# (`data/eval/README.md`, reasons in `reviewer_notes`). Every question has a reference answer, exact answer spans, supporting passage IDs
 # and pages, a type (factoid, explanation, numeric, list, multi-passage, unanswerable) and an answerability label.
 #
 # **Split and leakage control.** The verified set is split once, stratified by question type, into a **development**
-# set (30 %) and a **test** set (70 %) with a fixed seed. Every choice of hyperparameter, fusion weight, reranking depth
-# and abstention threshold is made on the development set only. All models are compared on the **same test set**,
+# set (30 %) and a **test** set (70 %) with a fixed seed. Every tuned choice — BM25 k1 and b, the RRF constant and
+# lexical weight, and the abstention threshold — is made on the development set only; the reranking depth (50) was
+# fixed in advance. All models are compared on the **same test set**,
 # which is used only for the final numbers. The corpus itself is not trained on: all models are pretrained or
 # unsupervised, so there is no training data to leak.
 
@@ -193,8 +201,8 @@ def per_query_hits(rankings, df, k=5):
 # | **M2** | TF-IDF cosine (scikit-learn) | Traditional, lexical | TF-IDF view | word 1–2-grams, sublinear tf | Second traditional representation (vector space); bigrams catch phrases |
 # | **M3** | `intfloat/multilingual-e5-large` | Neural embedding, multilingual (560M) | clean view | `query:`/`passage:` prefixes, cosine, max 512 tokens | Strong multilingual retriever trained for retrieval; handles paraphrase |
 # | **M4** | `Omartificial-Intelligence-Space/GATE-AraBert-v1` | Neural embedding, Arabic-specific (135M) | clean view | mean pooling, cosine, max 512 tokens | Arabic-only model trained with Matryoshka + hybrid loss on Arabic NLI/STS; tests whether language-specific beats multilingual |
-# | **M5** | Hybrid: RRF(BM25, M3, M4) → `BAAI/bge-reranker-v2-m3` | **Advanced** retrieval | both | RRF k = 60 + weights, rerank depth tuned on dev | Fusion combines exact-term and semantic evidence; a cross-encoder reads question and passage together |
-# | **G** | `Qwen/Qwen2.5-7B-Instruct` (3B if GPU < 20 GB) | Generative LLM (RAG) | top-k clean passages | greedy, ≤ 200 new tokens, Arabic prompt, numbered-passage citations | Open, reproducible, Arabic-capable; answers only from passages and abstains otherwise |
+# | **M5** | Hybrid: RRF(BM25, M3, M4) → `BAAI/bge-reranker-v2-m3` | **Advanced** retrieval | both | RRF k and lexical weight tuned on dev (k = 20, weight 1); reranks the fused top 50 | Fusion combines exact-term and semantic evidence; a cross-encoder reads question and passage together |
+# | **G** | `Qwen/Qwen2.5-7B-Instruct`, or `Qwen2.5-3B-Instruct` on a GPU under 20 GB (**3B in the reported run**) | Generative LLM (RAG) | top-k clean passages | greedy, ≤ 200 new tokens, Arabic prompt, numbered-passage citations | Open, reproducible, Arabic-capable; answers only from passages and abstains otherwise |
 # | **G0** | Same LLM, closed-book | Answer baseline | question only | as G | Measures what retrieval adds and how often the LLM hallucinates |
 
 # %%
@@ -282,7 +290,7 @@ display(fusion_grid.round(3))
 # ### E1 — Text representation comparison (RQ1)
 # **Objective.** Find which representation best retrieves the supporting passage for Arabic questions over
 # imperfectly extracted PDFs. **Setup.** M1–M5 with the dev-tuned settings, top 100 passages per question, test set,
-# answerable questions. M5 reranks the top 50 fused candidates (depth chosen in E3).
+# answerable questions. M5 reranks the top 50 fused candidates (depth fixed in advance; E3 tests 20 and 100).
 
 # %%
 def hybrid(queries, first, depth=50, rerank=True):
@@ -317,7 +325,18 @@ print("Recall@5 by question type (test):")
 display(ans.groupby("type")[list(R)].mean().round(3).assign(n=ans.groupby("type").size()))
 
 # %% [markdown]
-# **Interpretation.** *(filled in after the run — see the report for the discussion.)*
+# **Interpretation.** The advanced pipeline **M5 is clearly the best retriever**: Recall@1 0.758 against 0.534 for
+# the best single model, MRR@10 0.815 and Recall@10 0.925. Among single models, multilingual-e5-large beats the BM25
+# baseline mainly deeper in the ranking (Recall@5 0.789 vs 0.689) while their Recall@1 is almost the same (0.534 vs
+# 0.522): BM25 wins when the question shares rare terms with the passage, e5 recovers paraphrased questions. TF-IDF
+# trails BM25 on every metric (MRR 0.502 vs 0.594), so BM25's term-frequency saturation and length normalisation matter
+# even for passages of similar length. The Arabic-specific GATE-AraBert is the weakest (MRR 0.453): it was trained for
+# sentence similarity (NLI/STS), not question-to-passage retrieval, so being Arabic-only does not compensate.
+#
+# By question type, **multi-passage questions are hardest** for every model (M5 Recall@5 0.667), list questions gain
+# most from dense retrieval (BM25 0.529 → e5 0.824), and numeric questions are easy for lexical models (BM25 0.810)
+# because numbers and names are exact-match cues. By publisher, the WIPO guides are easiest (M5 0.970) and WHO — 100
+# of the 161 answerable test questions, from long manuals with many similar pages — is harder (0.870).
 
 # %% [markdown]
 # ### E2 — Impact of preprocessing (RQ2)
@@ -345,7 +364,13 @@ E2 = pd.DataFrame(E2_rows)
 display(E2[["Recall@1", "Recall@5", "Recall@10", "MRR@10", "nDCG@10"]].style.format("{:.3f}"))
 
 # %% [markdown]
-# **Interpretation.** *(after the run)*
+# **Interpretation.** Preprocessing is decisive for lexical retrieval (RQ2). BM25 on the raw extracted text reaches
+# Recall@1 0.298 and MRR 0.363; orthographic normalisation (alef, ya, ta marbuta, diacritics, tatweel) raises this to
+# 0.366 / 0.445, and stop-word removal with ARLSTem light stemming to 0.522 / 0.594 — **+75 % relative Recall@1**.
+# Arabic attaches articles, prepositions and pronouns to words, so without stemming a question word rarely matches the
+# form used in the passage. The dense model is much more robust (Recall@1 0.484 on raw text vs 0.534 on clean text,
+# MRR 0.591 vs 0.643) because its sub-word tokenizer already shares pieces across inflections, but the Milestone 1
+# cleaning (glyph-name removal, letter unification, boilerplate removal) still adds about 5 points.
 
 # %% [markdown]
 # ### E3 — Alternative retrieval configurations: fusion and reranking
@@ -373,7 +398,13 @@ E3 = pd.DataFrame(E3_rows)
 display(E3[["Recall@1", "Recall@5", "Recall@10", "MRR@10", "nDCG@10", "sec/query (stage 2)"]].style.format("{:.3f}"))
 
 # %% [markdown]
-# **Interpretation.** *(after the run)*
+# **Interpretation.** Fusion alone helps modestly: RRF of BM25 and e5 lifts Recall@1 from 0.534 to 0.596 (MRR
+# 0.643 → 0.679). Adding GATE to the fusion raises Recall@10 (0.876) but lowers Recall@1 (0.559), because a weaker
+# ranker adds noise at the top. **The cross-encoder is what makes the difference**: reranking the fused top 20 gives
+# Recall@1 0.733, the top 50 gives 0.758 (MRR 0.815). Reranking the top 100 gives exactly the same scores at about twice
+# the cost (1.33 vs 0.70 s per question on the T4), so every supporting passage the reranker can promote is already in
+# the fused top 50, which confirms the depth fixed in advance. (Stage-2 time is 0 for the fusion-only rows because they
+# re-use rankings computed earlier.)
 
 # %% [markdown]
 # ### E4 — Passage granularity: 120-word vs 60-word passages
@@ -393,7 +424,12 @@ E4 = pd.DataFrame([
 display(E4[["Recall@1", "Recall@5", "Recall@10", "MRR@10", "nDCG@10"]].style.format("{:.3f}"))
 
 # %% [markdown]
-# **Interpretation.** *(after the run)*
+# **Interpretation.** Shorter passages do not help. At page level, BM25 is worse on every metric with 60-word passages
+# (Recall@1 0.565 → 0.516, MRR 0.641 → 0.599): a shorter passage contains fewer of the question's terms, so the
+# evidence for the right page is split across two pieces. e5 is essentially unchanged (MRR 0.696 vs 0.700, Recall@5
+# 0.832 vs 0.820). Since 60-word passages double the index (13,377 vs 6,729) and give the answer model less context per
+# passage, **120 words remains the better passage size**. (Page-level scores are higher than the passage-level scores of
+# E1 because any passage on a supporting page counts as a hit.)
 
 # %% [markdown]
 # ### E5 — Retrieval-augmented answering and abstention (RQ3)
@@ -505,11 +541,23 @@ E5 = A.groupby("config", sort=False).apply(answer_summary)
 display(E5.style.format("{:.3f}"))
 
 # %% [markdown]
-# **Interpretation.** *(after the run)*
+# **Interpretation.** Retrieval is what makes answering work (RQ3). Closed-book, the LLM reaches only F1 0.064 and
+# answer recall 0.076, refuses 22 % of answerable questions and still answers 39 % of the unanswerable ones with
+# invented content. With the baseline retriever F1 rises to 0.203 and answer recall to 0.331; with the hybrid retriever
+# to 0.259 and 0.383 (k = 5), so **better retrieval translates directly into better answers**. Abstention also improves
+# with better passages: RAG-Hybrid k = 5 declines 96 % of the unanswerable questions (abstention F1 0.913) while wrongly
+# declining only 4.3 % of answerable ones, against 14.3 % with BM25 passages — weak passages make the model refuse
+# questions it could answer. k = 3 and k = 5 are close: k = 3 has the best citation accuracy (0.699) and answer recall
+# (0.394), k = 5 the best F1 and abstention.
+#
+# The retrieval-score threshold chosen on dev (τ = 0.293) **over-abstains on test** (false-abstention rate 0.161,
+# abstention F1 0.790): the dev set has only 21 unanswerable questions, too few to calibrate a threshold. Exact match is
+# near zero everywhere because the model answers in sentences instead of copying a span, so F1 and answer recall are the
+# informative answer metrics; §8 shows that 23 of the 99 flagged answers are in fact correct.
 
 # %% [markdown]
 # ## 7. Comparative analysis
-# One table with every configuration evaluated on the same test set. Retrieval metrics are on the answerable test
+# One table with every configuration evaluated on the same test set (210 questions; 161 answerable, 49 unanswerable). Retrieval metrics are on the answerable test
 # questions; answer metrics on all test questions.
 
 # %%
@@ -535,8 +583,8 @@ plt.tight_layout(); plt.show()
 # Failures of the best answering configuration on the test set: (a) retrieval misses — no supporting passage in the
 # top 5 passages it retrieved;
 # (b) wrong or unsupported answers — answer recall < 0.5 on an answerable question; (c) answered an unanswerable
-# question; (d) abstained on an answerable question. Each case lists the expected and the actual output; the cause and
-# category of each are analysed in the report (§ error analysis) and summarised below once annotated.
+# question; (d) abstained on an answerable question. Each case lists the expected and the actual output. All 99 failures were then read and
+# assigned a category, a likely cause and a fix (`data/eval/error_analysis_v1.csv`); the next cell loads that file.
 
 # %%
 best = A[A.config == best_ans].set_index("question_id")
@@ -569,17 +617,52 @@ display(FAIL.head(25)[["question_id", "failure", "question", "expected_answer", 
 
 # %%
 ann_path = os.path.join(ROOT, "data", "eval", "error_analysis_v1.csv")
-if os.path.exists(ann_path):
-    ANN = pd.read_csv(ann_path)
-    print(f"annotated failures: {len(ANN)}")
-    display(ANN.category.value_counts().to_frame("count"))
-    display(ANN[["question_id", "category", "likely_cause", "suggested_fix"]])
-else:
-    print("error categories are added after the analysis (data/eval/error_analysis_v1.csv)")
+ANN = pd.read_csv(ann_path)
+print(f"annotated failures: {len(ANN)}")
+display(ANN.groupby(["category", "category_name"]).size().to_frame("count"))
+display(pd.crosstab(ANN.category, ANN.question_type))
+display(ANN[["question_id", "category", "question", "expected_answer", "actual_output", "likely_cause"]].head(30))
+
+# %% [markdown]
+# ### Error analysis — patterns and improvements
+# The 99 failures of RAG-Hybrid k = 5 fall into nine categories (counts in the table above):
+#
+# - **Generation is the main bottleneck, not retrieval.** In 82 of the 99 cases a supporting passage *was* in the top 5.
+#   The largest groups are answers taken from a distractor passage or sentence (D, 17), off-target or unsupported
+#   content (F, 10), citation-only outputs such as `[1]` (A, 9) and language drift into English or Chinese (B, 9).
+#   These are typical of a 3B model; the fixes are a larger or Arabic-focused model, an explicit answer-then-cite
+#   template with an Arabic example, regenerating empty outputs, and blocking non-Arabic tokens.
+# - **Extraction damage still matters.** 6 of the 9 citation-only outputs come from passages where the answer is a number
+#   or a Latin-script word that PDF extraction placed out of order (e.g. `2004 في عام`), and one false abstention
+#   (Q0206) has the same cause — a link back to Milestone 1's reversed-line problem.
+# - **Retrieval misses (C, 16) are concentrated on multi-passage questions** (7 of 16) and on manuals with many similar
+#   pages; query decomposition and adding neighbouring pages are the natural fixes. In one case (Q0033) the labelled
+#   page was missed but the same definition was retrieved from another page, so the label, not the system, is incomplete.
+# - **The lexical metric under-counts correct answers (G, 23).** Paraphrases, digits vs number words ("6 أشهر" vs
+#   "ستة أشهر") and extra context give answer recall < 0.5 to correct answers. Numeral normalisation and a semantic or
+#   human-judged score would give a truer picture.
+# - **Abstention errors are rare**: 5 false abstentions (H) and 2 unanswerable questions answered (I), one of which was a
+#   bare `[1]`.
 
 # %% [markdown]
 # ## 9. Conclusions
-# *(after the run)*
+# - **Best model.** For retrieval, **M5 (RRF of BM25, multilingual-e5-large and GATE, reranked by bge-reranker-v2-m3)** is
+#   best on every metric (Recall@1 0.758, Recall@5 0.894, MRR@10 0.815, nDCG@10 0.805), 22 points of Recall@1 above the
+#   best single model, at about 0.7 s per question on a T4. For answering, **RAG-Hybrid k = 5** has the best F1 (0.259),
+#   the best abstention F1 (0.913) and the lowest false-abstention rate (0.043); k = 3 is a close alternative with
+#   slightly better citation accuracy.
+# - **RQ1 (representation).** Dense multilingual embeddings beat lexical models on paraphrased questions, BM25 remains
+#   competitive at rank 1, and the combination with a cross-encoder is clearly best. An Arabic-only sentence-similarity
+#   model is not a good retriever.
+# - **RQ2 (preprocessing).** Normalisation, stop-word removal and light stemming raise BM25 Recall@1 by 75 % relative;
+#   dense models need cleaning much less but still gain about 5 points.
+# - **RQ3 (grounded answering).** Retrieval raises answer F1 four-fold over closed-book generation and turns a model that
+#   answers 39 % of unanswerable questions into one that declines 96 % of them. A dev-tuned score threshold did not
+#   transfer to the test set.
+# - **Limitations.** The answer model is the 3B fallback (T4 GPU); the evaluation set was drafted and checked by AI models
+#   rather than by people; lexical answer metrics under-count correct paraphrases; the dev set is small for calibration.
+# - **Next steps.** A larger or Arabic-focused answer model with an answer-then-cite template, sub-question retrieval for
+#   multi-part questions, numeral-aware scoring and a human-judged sample of answers.
 #
 # ## 10. References
 # - Robertson, S., & Zaragoza, H. (2009). The probabilistic relevance framework: BM25 and beyond. *Foundations and Trends in IR*, 3(4).
@@ -588,7 +671,7 @@ else:
 # - Nacar, O., et al. (2025). GATE: General Arabic Text Embedding for enhanced semantic textual similarity with Matryoshka representation learning and hybrid loss training. arXiv:2505.24581. Model: `Omartificial-Intelligence-Space/GATE-AraBert-v1`.
 # - Chen, J., et al. (2024). BGE M3-Embedding. arXiv:2402.03216; reranker `BAAI/bge-reranker-v2-m3`.
 # - Cormack, G. V., Clarke, C. L. A., & Büttcher, S. (2009). Reciprocal rank fusion outperforms Condorcet and individual rank learning methods. *SIGIR*.
-# - Qwen Team (2024). Qwen2.5 technical report. arXiv:2412.15115. Model: `Qwen/Qwen2.5-7B-Instruct`.
+# - Qwen Team (2024). Qwen2.5 technical report. arXiv:2412.15115. Models: `Qwen/Qwen2.5-3B-Instruct` (reported run), `Qwen/Qwen2.5-7B-Instruct`.
 # - Lewis, P., et al. (2020). Retrieval-augmented generation for knowledge-intensive NLP tasks. *NeurIPS*.
 # - Rajpurkar, P., et al. (2016). SQuAD: 100,000+ questions for machine comprehension of text. *EMNLP* (EM/F1).
 # - Reimers, N., & Gurevych, I. (2019). Sentence-BERT. *EMNLP* (sentence-transformers); Wolf, T., et al. (2020). Transformers. *EMNLP demos*.
@@ -598,5 +681,8 @@ else:
 # ## 11. Team contributions
 # | Member | Contribution |
 # |---|---|
-# | Ahmed ElKhateeb (23-101063) | *[to be filled]* |
-# | Ahmed Sherif (23-101272) | *[to be filled]* |
+# | Ahmed ElKhateeb (23-101063) | Evaluation-set intake and review, experiment design (E1, E3, E5), Colab runs, error analysis |
+# | Ahmed Sherif (23-101272) | Processed passage views for E2 and E4 (Milestone 1 pipeline), metric definitions, documentation and report |
+#
+# Code, the evaluation-set check and the report draft were prepared with the help of an AI assistant (Claude); every number in this notebook comes from the run shown here.
+#
