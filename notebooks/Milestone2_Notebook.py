@@ -32,6 +32,9 @@ if missing:
 # %%
 import json, re, time, random, collections
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")  # less GPU memory fragmentation
+# Colab's pre-installed JAX would otherwise reserve 75 % of the GPU as soon as bm25s is imported (see bayan_retrieval).
+os.environ.setdefault("JAX_PLATFORMS", "cpu")
+os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -434,6 +437,7 @@ if not MOCK and DEVICE == "cuda":
         for attr in ("model", "E"):
             if hasattr(obj, attr):
                 setattr(obj, attr, None)
+    br.release_encoders()
     gc.collect(); torch.cuda.empty_cache()
     print(f"GPU memory in use before loading the LLM: {torch.cuda.memory_allocated() / 1e9:.1f} GB")
 

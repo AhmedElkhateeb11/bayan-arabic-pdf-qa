@@ -12,9 +12,22 @@ from __future__ import annotations
 import os
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
+# bm25s runs a small JAX operation when it is imported. On Colab, JAX is pre-installed with GPU support and would
+# then reserve 75 % of the GPU for itself, leaving too little for the embedding models and the LLM. BM25 does not
+# need the GPU, so JAX is kept on the CPU. This must happen before bm25s (and therefore jax) is first imported.
+os.environ.setdefault("JAX_PLATFORMS", "cpu")
+os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+
 import numpy as np
 
 Ranking = List[Tuple[int, float]]
+_ENCODERS: Dict[Tuple[str, Optional[str], int], object] = {}  # one loaded copy per embedding model
+
+
+def release_encoders():
+    """Drop the shared embedding models (call before loading a large LLM)."""
+    _ENCODERS.clear()
+    _free_cuda()
 
 
 def _free_cuda():
@@ -84,13 +97,17 @@ class DenseRetriever:
                  cache_path: Optional[str] = None, device: Optional[str] = None):
         from sentence_transformers import SentenceTransformer
         self.model_name, self.query_prefix = model_name, query_prefix
-        self.model = SentenceTransformer(model_name, device=device)
-        self.model.max_seq_length = max_seq_length
-        if device != "cpu":
-            try:
-                self.model.half()
-            except Exception:
-                pass
+        key = (model_name, device, max_seq_length)
+        if key not in _ENCODERS:  # retrievers built on the same model (e.g. raw vs clean text) share one copy
+            m = SentenceTransformer(model_name, device=device)
+            m.max_seq_length = max_seq_length
+            if device != "cpu":
+                try:
+                    m.half()
+                except Exception:
+                    pass
+            _ENCODERS[key] = m
+        self.model = _ENCODERS[key]
         if cache_path and os.path.exists(cache_path):
             self.E = np.load(cache_path)
             assert self.E.shape[0] == len(passages), "cached embeddings do not match the passage table"
