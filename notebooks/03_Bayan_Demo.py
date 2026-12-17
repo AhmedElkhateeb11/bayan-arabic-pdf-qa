@@ -11,9 +11,9 @@
 # | 5 | Warm-up: the prepared questions are answered once and cached on Drive | ~3 min | seconds (from the cache) |
 # | 6–7 | Streamlit + ngrok link | seconds | seconds |
 #
-# **Before the first run (once):** in Colab, open 🔑 *Secrets* (left bar) and add `NGROK_AUTHTOKEN` (from
-# dashboard.ngrok.com → *Your Authtoken*) and `NGROK_DOMAIN` (dashboard → *Domains*, your free static domain, e.g.
-# `something.ngrok-free.app`); switch on *Notebook access* for both. Optional: `HF_TOKEN` (a Hugging Face read token).
+# **Before the first run (once):** in Colab, open 🔑 *Secrets* (left bar), add a secret named `NGROK_TOKEN` with
+# your ngrok authtoken (free account: dashboard.ngrok.com → *Your Authtoken*) and switch on *Notebook access*. That is
+# the only secret needed. The public address changes every session; step 7 prints it.
 #
 # **Runtime:** *Runtime → Change runtime type → GPU* (L4 or A100 runs the 7B answer model, T4 the 3B model). Then
 # *Runtime → Run all*. Without a GPU the app still opens, in *cached mode*: prepared questions answer from the cache.
@@ -79,11 +79,8 @@ def secret(name):
         return userdata.get(name)
     except Exception:
         return None
-NGROK_AUTHTOKEN, NGROK_DOMAIN, HF_TOKEN = secret("NGROK_AUTHTOKEN"), secret("NGROK_DOMAIN"), secret("HF_TOKEN")
-if HF_TOKEN:
-    os.environ["HF_TOKEN"] = HF_TOKEN
-print("ngrok token:", "found" if NGROK_AUTHTOKEN else "MISSING (see the note at the top)",
-      "| static domain:", NGROK_DOMAIN or "none (a random address each session)")
+NGROK_TOKEN = secret("NGROK_TOKEN")
+print("ngrok token:", "found" if NGROK_TOKEN else "MISSING — add NGROK_TOKEN in Secrets (see the note at the top)")
 
 # %% [markdown]
 # ## 4. Model server
@@ -159,26 +156,25 @@ print("Streamlit:", "running on port 8501" if app_up() else "NOT running — see
 
 # %% [markdown]
 # ## 7. Public link (ngrok)
-# Open the link on the laptop or a phone. On ngrok's free plan the first visit shows a short ngrok notice;
-# click **Visit Site**. If ngrok fails, the Colab link printed below works in this same browser.
+# Open the link on the laptop or a phone; it is new every session. On ngrok's free plan the first visit shows a
+# short ngrok notice: click **Visit Site**. If ngrok fails, the Colab link printed below works in this same browser.
 
 # %%
 from pyngrok import conf, ngrok
 public_url = None
-if NGROK_AUTHTOKEN:
-    conf.get_default().auth_token = NGROK_AUTHTOKEN
-    for t in ngrok.get_tunnels():
-        ngrok.disconnect(t.public_url)
+if NGROK_TOKEN:
+    conf.get_default().auth_token = NGROK_TOKEN
     try:
-        public_url = ngrok.connect(8501, "http", domain=NGROK_DOMAIN).public_url if NGROK_DOMAIN \
-            else ngrok.connect(8501, "http").public_url
-    except Exception as e:
-        print("ngrok with the static domain failed:", e, "\n→ trying a random address")
+        for t in ngrok.get_tunnels():
+            ngrok.disconnect(t.public_url)
         public_url = ngrok.connect(8501, "http").public_url
+    except Exception as e:
+        print("ngrok failed:", e)
 from google.colab.output import eval_js
 colab_url = eval_js("google.colab.kernel.proxyPort(8501)")
 print("\n" + "=" * 70)
-print("BAYAN IS LIVE:", public_url or "(no ngrok token — use the Colab link)")
+print("BAYAN IS LIVE:", public_url or ("(ngrok failed, see above — use the Colab link)" if NGROK_TOKEN
+                                     else "(no NGROK_TOKEN secret — use the Colab link)"))
 print("Colab link (this browser only):", colab_url)
 print("=" * 70)
 
