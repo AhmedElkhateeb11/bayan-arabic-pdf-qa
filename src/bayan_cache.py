@@ -103,14 +103,14 @@ class BayanCache:
             t0 = time.time()
             if os.path.isdir(local):
                 shutil.rmtree(local)
-            shutil.copytree(cached, local)
+            copy_tree_parallel(cached, local)
             log(f"  {repo_id}: copied from the Drive cache ({_dir_gb(local):.1f} GB, {time.time() - t0:.0f}s)")
             return local
         from huggingface_hub import snapshot_download
         log(f"  {repo_id}: not cached yet — downloading from Hugging Face (first run only) …")
         t0 = time.time()
         # safetensors weights + configs/tokenizer files only (skips duplicate .bin weights and ONNX exports)
-        light = ["*.json", "*.safetensors", "*.txt", "*.model", "*.py", "*.tiktoken", "1_Pooling/*", "*.md"]
+        light = ["*.json", "*.jinja", "*.safetensors", "*.txt", "*.model", "*.py", "*.tiktoken", "1_Pooling/*", "*.md"]
         snapshot_download(repo_id, local_dir=local, allow_patterns=light, ignore_patterns=["onnx/*", "openvino/*"])
         if not any(f.endswith(".safetensors") for _, _, fs in os.walk(local) for f in fs):
             snapshot_download(repo_id, local_dir=local, allow_patterns=["*.bin"], ignore_patterns=["onnx/*", "openvino/*"])
@@ -125,11 +125,30 @@ class BayanCache:
             tmp = cached + ".partial"
             if os.path.isdir(tmp):
                 shutil.rmtree(tmp)
-            shutil.copytree(local, tmp)
+            copy_tree_parallel(local, tmp)
             if os.path.isdir(cached):
                 shutil.rmtree(cached)
             os.replace(tmp, cached)
         return local
+
+
+def copy_tree_parallel(src: str, dst: str, workers: int = 4, last: str = ".bayan_complete") -> None:
+    """Copies a folder with several files in flight (Google Drive reads one large file slowly but several at once
+    much faster), largest files first. The completion marker is copied last, so an interrupted copy never looks
+    complete."""
+    from concurrent.futures import ThreadPoolExecutor
+    jobs = []
+    for d, _, fs in os.walk(src):
+        rel = os.path.relpath(d, src)
+        os.makedirs(os.path.join(dst, rel), exist_ok=True)
+        jobs += [(os.path.join(d, f), os.path.join(dst, rel, f)) for f in fs]
+    marker = [j for j in jobs if os.path.basename(j[0]) == last]
+    jobs = sorted((j for j in jobs if j not in marker), key=lambda j: -os.path.getsize(j[0]))
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        for _ in ex.map(lambda j: shutil.copy2(*j), jobs):
+            pass
+    for a, b in marker:
+        shutil.copy2(a, b)
 
 
 def _dir_gb(path: str) -> float:

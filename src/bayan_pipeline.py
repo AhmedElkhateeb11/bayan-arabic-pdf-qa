@@ -138,8 +138,10 @@ class MockGenerator:
 # ---------------------------------------------------------------- the system
 class BayanQA:
     def __init__(self, cache: Optional[BayanCache] = None, mode: Optional[str] = None, llm: Optional[str] = None,
-                 mock: Optional[bool] = None, split: Optional[bool] = None, page_cap: Optional[int] = -1, log=print):
-        """split / page_cap: retrieval fixes for the hybrid retriever (None for page_cap = no cap; -1 = default)."""
+                 mock: Optional[bool] = None, split: Optional[bool] = None, page_cap: Optional[int] = -1,
+                 retrieval_device: Optional[str] = None, log=print):
+        """split / page_cap: retrieval fixes for the hybrid retriever (None for page_cap = no cap; -1 = default).
+        retrieval_device: 'cpu' keeps e5, GATE and the reranker off the GPU (model comparison: rankings cached)."""
         self.log = log
         env_ret = os.environ.get("BAYAN_RETRIEVAL")  # e.g. "r1", "split", "cap", "split+cap"
         if env_ret:
@@ -174,7 +176,7 @@ class BayanQA:
                 self.e5, self.gate, self.reranker = MockDense(self.clean), MockDense(self.clean), MockReranker(toks)
                 self.gen = MockGenerator()
             else:
-                dev = self.hw["device"]
+                dev = retrieval_device or self.hw["device"]
                 self.log("loading multilingual-e5-large …")
                 self.e5 = br.DenseRetriever(self.cache.model_dir(E5, log=self.log), self.clean, "query: ", "passage: ",
                                             cache_path=self.cache.path("e5_clean.npy"), device=dev)
@@ -190,8 +192,9 @@ class BayanQA:
         self.load_seconds = time.time() - t0
         self.log(f"Bayan ready in {self.load_seconds:.0f}s — mode {self.mode}, answer model {self.llm}, cache {self.cache.root}")
 
-    def load_llm(self, name: str) -> None:
-        """Swap the answer model (the final evaluation runs 3B, then 7B, in one session). Retrieval models stay."""
+    def load_llm(self, name: str, keep_on_drive: bool = True) -> None:
+        """Swap the answer model (the final evaluation runs 3B, then 7B, in one session). Retrieval models stay.
+        keep_on_drive=False: a model only being tried is not copied to the Drive cache."""
         if name == self.llm or self.mode != "full":
             return
         self.gen = None
@@ -204,8 +207,9 @@ class BayanQA:
             except Exception:
                 pass
             self.log(f"loading {name} …")
-            self.gen = rag.Generator(name, model_path=self.cache.model_dir(name, log=self.log), max_new_tokens=200,
-                                     suppress_cjk=True,
+            self.gen = rag.Generator(name, model_path=self.cache.model_dir(name, keep_on_drive=keep_on_drive,
+                                                                           log=self.log),
+                                     max_new_tokens=200, suppress_cjk=True,
                                      cjk_cache=self.cache.path("tokens", name.replace("/", "__") + "__cjk.json"))
             self.llm = name
         else:

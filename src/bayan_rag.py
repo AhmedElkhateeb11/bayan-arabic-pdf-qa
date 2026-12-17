@@ -200,7 +200,11 @@ def parse_answer(text: str, passage_pages: Sequence[str],
 
 
 class Generator:
-    """Chat LLM wrapper (Hugging Face transformers). Greedy decoding for reproducibility."""
+    """Chat LLM wrapper (Hugging Face transformers). Greedy decoding for reproducibility.
+
+    Works with text models (Qwen2.5, ALLaM/Llama) and with multimodal checkpoints used for text only (Qwen3.5):
+    their vision encoder stays in CPU memory, so only the language model takes GPU memory. Thinking mode is
+    switched off (chat templates without it ignore the flag, so Qwen2.5 prompts are unchanged)."""
 
     def __init__(self, model_name: str = "Qwen/Qwen2.5-7B-Instruct", max_new_tokens: int = 200,
                  dtype: str = "bfloat16", model_path: Optional[str] = None, suppress_cjk: bool = False,
@@ -209,16 +213,19 @@ class Generator:
         name reported. suppress_cjk: never emit tokens that contain Chinese/Japanese/Korean characters (final
         system; Milestone 2 ran without it)."""
         import torch
-        from transformers import AutoModelForCausalLM, AutoTokenizer
+        from transformers import AutoConfig, AutoTokenizer
         src = model_path or model_name
         self.model_name = model_name
         self.tok = AutoTokenizer.from_pretrained(src)
         self.tok.padding_side = "left"
         if self.tok.pad_token is None:
             self.tok.pad_token = self.tok.eos_token
-        self.model = AutoModelForCausalLM.from_pretrained(
-            src, torch_dtype=getattr(torch, dtype), device_map="auto")
+        cfg = AutoConfig.from_pretrained(src)
+        self.model = _load_text_model(src, cfg, getattr(torch, dtype))
         self.model.eval()
+        self.device = self.model.get_input_embeddings().weight.device
+        text_cfg = getattr(cfg, "text_config", None) or cfg
+        self.max_positions = getattr(text_cfg, "max_position_embeddings", None)
         self.max_new_tokens = max_new_tokens
         self.suppress = cjk_token_ids(self.tok, cjk_cache) if suppress_cjk else None
 
@@ -226,14 +233,19 @@ class Generator:
         """Greedy generation. Prompts are processed longest-first so padding is small, and the batch is halved
         automatically if the GPU runs out of memory (results do not depend on the batch size)."""
         import torch
-        prompts = [self.tok.apply_chat_template(m, tokenize=False, add_generation_prompt=True) for m in batches]
+        prompts = [self.tok.apply_chat_template(m, tokenize=False, add_generation_prompt=True, enable_thinking=False)
+                   for m in batches]
         lengths = [len(self.tok(p, add_special_tokens=False)["input_ids"]) for p in prompts]
+        if self.max_positions and max(lengths) + self.max_new_tokens > self.max_positions:
+            print(f"warning: the longest prompt has {max(lengths)} tokens; {self.model_name} reads at most "
+                  f"{self.max_positions}")
         order = sorted(range(len(prompts)), key=lambda i: -lengths[i])
         outs: Dict[int, str] = {}
         i, bs = 0, batch_size
         while i < len(order):
             idx = order[i:i + bs]
-            enc = self.tok([prompts[j] for j in idx], return_tensors="pt", padding=True).to(self.model.device)
+            enc = self.tok([prompts[j] for j in idx], return_tensors="pt", padding=True,
+                           add_special_tokens=False).to(self.device)
             try:
                 with torch.no_grad():
                     gen = self.model.generate(**enc, max_new_tokens=self.max_new_tokens, do_sample=False,
@@ -249,10 +261,56 @@ class Generator:
                 continue
             for j, text in zip(idx, self.tok.batch_decode(gen[:, enc["input_ids"].shape[1]:],
                                                           skip_special_tokens=True)):
-                outs[j] = text.strip()
+                outs[j] = _THINK.sub("", text).strip()
             del enc, gen
             i += len(idx)
         return [outs[j] for j in range(len(prompts))]
+
+
+_THINK = re.compile(r"<think>.*?</think>", re.S)
+
+
+def _dtype_kw(torch_dtype) -> Dict[str, object]:
+    import transformers
+    from packaging.version import Version
+    return ({"dtype": torch_dtype} if Version(transformers.__version__) >= Version("4.56")
+            else {"torch_dtype": torch_dtype})
+
+
+def _vision_module(model):
+    """(owner, attribute) of the vision encoder of a multimodal model, or (None, None)."""
+    for owner in (getattr(model, "model", None), model):
+        for name in ("visual", "vision_tower", "vision_model"):
+            if owner is not None and getattr(owner, name, None) is not None:
+                return owner, name
+    return None, None
+
+
+def _load_text_model(src: str, cfg, torch_dtype):
+    import torch
+    import transformers
+    if not hasattr(cfg, "vision_config"):
+        return transformers.AutoModelForCausalLM.from_pretrained(src, device_map="auto", **_dtype_kw(torch_dtype))
+    model, errors = None, []
+    for cls_name in ("AutoModelForImageTextToText", "AutoModelForMultimodalLM"):
+        cls = getattr(transformers, cls_name, None)
+        if cls is None:
+            continue
+        try:
+            model = cls.from_pretrained(src, **_dtype_kw(torch_dtype))
+            break
+        except ValueError as e:
+            errors.append(f"{cls_name}: {e}")
+    if model is None:
+        raise ValueError(f"cannot load {src} for text generation: {errors}")
+    owner, name = _vision_module(model)
+    vision = getattr(owner, name) if owner is not None else None
+    if vision is not None:
+        setattr(owner, name, None)        # moved to the GPU without the vision encoder ...
+    model.to("cuda" if torch.cuda.is_available() else "cpu")
+    if vision is not None:
+        setattr(owner, name, vision)      # ... which stays in CPU memory (not used for text)
+    return model
 
 
 # ---------------------------------------------------------------- CJK token list
@@ -270,24 +328,35 @@ def _bytes_to_unicode() -> Dict[int, str]:
 
 
 def cjk_token_ids(tok, cache_path: Optional[str] = None) -> List[int]:
-    """Ids of vocabulary tokens whose bytes contain a UTF-8 lead byte of U+3000-U+DFFF (CJK symbols, kana,
-    ideographs, Hangul): 0xE3-0xED. Arabic (2-byte, 0xD8-0xDB) and punctuation such as '…' or '–' (0xE2) are
-    untouched. The list is computed once per tokenizer and can be cached as JSON."""
+    """Ids of vocabulary tokens that write Chinese/Japanese/Korean characters (U+3000-U+DFFF).
+    Byte-level BPE vocabularies (Qwen): tokens whose bytes contain a UTF-8 lead byte 0xE3-0xED; Arabic (2-byte,
+    0xD8-0xDB) and punctuation such as '…' or '–' (0xE2) are untouched. SentencePiece vocabularies (Llama, ALLaM):
+    pieces containing such characters, and the byte-fallback pieces <0xE3>-<0xED>. Computed once per tokenizer and
+    cached as JSON."""
     import json
     import os
     if cache_path and os.path.exists(cache_path):
         return json.load(open(cache_path))
     dec = {c: b for b, c in _bytes_to_unicode().items()}
     special = set(getattr(tok, "all_special_ids", []) or [])
+    vocab = tok.get_vocab()
+    # SentencePiece vocabularies have byte-fallback pieces and '▁' word marks; byte-level BPE vocabularies can
+    # contain neither as literal characters (their tokens are written with the GPT-2 byte alphabet)
+    sentencepiece = "<0x0A>" in vocab or any("\u2581" in t for t in vocab)
     ids = []
-    for token, i in tok.get_vocab().items():
+    for token, i in vocab.items():
         if i in special:
             continue
-        try:
-            raw = bytes(dec[c] for c in token)
-        except KeyError:
-            continue  # added/special tokens are not byte-encoded
-        if any(0xE3 <= b <= 0xED for b in raw):
+        if sentencepiece:
+            m = re.fullmatch(r"<0x([0-9A-Fa-f]{2})>", token)
+            bad = (0xE3 <= int(m.group(1), 16) <= 0xED) if m else bool(_CJK.search(token))
+        else:
+            try:
+                raw = bytes(dec[c] for c in token)
+            except KeyError:
+                continue  # added/special tokens are not byte-encoded
+            bad = any(0xE3 <= b <= 0xED for b in raw)
+        if bad:
             ids.append(i)
     ids.sort()
     if cache_path:
