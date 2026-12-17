@@ -173,6 +173,9 @@ def answer_card(res: dict, title: str = ""):
     if res.get("repaired"):
         bits.append("أعيد توليدها مرة")
     st.markdown("<div class='meta'>" + "".join(f"<span>{b}</span>" for b in bits) + "</div>", unsafe_allow_html=True)
+    if res.get("subquestions"):
+        subs = " · ".join(html.escape(x) for x in res["subquestions"])
+        st.markdown(f"<div class='meta' dir='rtl'>قُسّم السؤال للبحث إلى: {subs}</div>", unsafe_allow_html=True)
 
 
 res = st.session_state.get("result")
@@ -212,5 +215,6 @@ if res:
                             f"{p['page']} · <span dir='ltr'>{p['passage_id']} · score {p['score']}</span></div>"
                             f"<div class='body' dir='rtl'>{html.escape(p['text'])}</div></div>", unsafe_allow_html=True)
         with tabs[2]:
-            st.json({k_: res.get(k_) for k_ in ("model", "prompt", "retriever", "k", "from_cache", "problem", "repaired",
-                                                "raw_output", "first_output", "timings", "created")})
+            st.json({k_: res.get(k_) for k_ in ("model", "prompt", "retriever", "retrieval", "subquestions", "k",
+                                                "from_cache", "problem", "repaired", "raw_output", "first_output",
+                                                "timings", "created")})

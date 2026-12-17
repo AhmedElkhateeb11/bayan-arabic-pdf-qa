@@ -116,6 +116,52 @@ def generate_v2(gen, questions: Sequence[str], passages: Sequence[Sequence[str]]
     return final, first, problems
 
 
+# ---------------------------------------------------------------- question splitting (retrieval fix 1)
+# Multi-part questions need passages from several pages, but one query tends to retrieve pages about only one part.
+# The answer model splits such a question into short sub-questions; each is retrieved separately and the rankings
+# are fused. A simple question is left as it is ("بسيط"). Both examples were written for this prompt.
+DECOMP_VERSION = "d1"
+DECOMP_SIMPLE = "بسيط"
+DECOMP_SYSTEM = (
+    "أنت تساعد محرك بحث في وثائق عربية. إذا كان السؤال يطلب أكثر من معلومة، أو يقارن بين أمرين، أو يجمع بين جزأين، "
+    "فقسّمه إلى سؤالين أو ثلاثة أسئلة فرعية قصيرة، كل سؤال مستقل بنفسه وفي سطر منفصل، من غير ترقيم ولا شرح. "
+    f"إذا كان السؤال يطلب معلومة واحدة فاكتب كلمة «{DECOMP_SIMPLE}» فقط. اكتب بالعربية فقط."
+)
+DECOMP_EXAMPLES = [
+    ("كم يومًا تستغرق الدورة التدريبية، وما الشهادة التي يحصل عليها المشارك في نهايتها؟",
+     "كم يومًا تستغرق الدورة التدريبية؟\nما الشهادة التي يحصل عليها المشارك في نهاية الدورة التدريبية؟"),
+    ("في أي مدينة تُعقد الدورة التدريبية؟", DECOMP_SIMPLE),
+]
+
+
+def decomp_messages(question: str) -> List[Dict[str, str]]:
+    msgs = [{"role": "system", "content": DECOMP_SYSTEM}]
+    for q, a in DECOMP_EXAMPLES:
+        msgs += [{"role": "user", "content": f"السؤال: {q}"}, {"role": "assistant", "content": a}]
+    return msgs + [{"role": "user", "content": f"السؤال: {question}"}]
+
+
+_LIST_MARK = re.compile(r"^\s*(?:[-*•–]|\(?[0-9\u0660-\u0669]+[\).\-:]|[أبجد][\).\-])\s*")
+
+
+def parse_subquestions(text: str, question: str, max_n: int = 3) -> List[str]:
+    """Sub-questions from the splitting output, or [] when the question is simple or the output is unusable
+    (then retrieval uses the original question only, exactly as without this fix)."""
+    if not text or DECOMP_SIMPLE in text.strip()[:12] or _CJK.search(text):
+        return []
+    norm = lambda s: re.sub(r"[\s؟?،,.]+", " ", s).strip()
+    out: List[str] = []
+    for line in text.splitlines():
+        line = _LIST_MARK.sub("", line).strip()
+        if line.startswith("السؤال:"):
+            line = line[len("السؤال:"):].strip()
+        if (len(_ARABIC_WORD.findall(line)) < 2 or len(line) > 250 or norm(line) == norm(question)
+                or norm(line) in {norm(x) for x in out}):
+            continue
+        out.append(line)
+    return out[:max_n] if len(out) >= 2 else []
+
+
 _CITE = re.compile(r"\[\s*(\d+(?:\s*[،,]\s*\d+)*)\s*\]")
 
 

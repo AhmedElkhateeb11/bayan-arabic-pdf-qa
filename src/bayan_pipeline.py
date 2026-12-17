@@ -34,8 +34,36 @@ LLM_3B = "Qwen/Qwen2.5-3B-Instruct"
 BM25_K1, BM25_B = 1.2, 0.9          # tuned on the dev split in Milestone 2
 RRF_K, RRF_WEIGHTS = 20, (1.0, 1.0, 1.0)
 FIRST_DEPTH, RERANK_DEPTH = 100, 50
-RETRIEVAL_VERSION = "r1"
+RETRIEVAL_VERSION = "r1"            # Milestone 2's M5: BM25 + e5 + GATE, RRF, bge reranker (top 50)
 RETRIEVERS = ("hybrid", "bm25")
+# Retrieval fixes after the M2 error analysis (hybrid retriever only), chosen on the dev split (05 notebook):
+#   split  — multi-part questions are split into sub-questions by the answer model; each is retrieved with M5 and
+#            the rankings (original question + sub-questions) are fused with RRF (k = 20, equal weights);
+#   cap    — at most PAGE_CAP passages from the same PDF page near the top; the others move further down.
+DEFAULT_SPLIT = False
+DEFAULT_PAGE_CAP: Optional[int] = None
+PAGE_CAP = 2
+
+
+def retrieval_tag(split: bool, page_cap: Optional[int]) -> str:
+    """Names the retrieval settings in cache keys: 'r1' is Milestone 2's M5 unchanged."""
+    if not split and not page_cap:
+        return RETRIEVAL_VERSION
+    return RETRIEVAL_VERSION + ("+split-" + rag.DECOMP_VERSION if split else "") + (f"+cap{page_cap}" if page_cap else "")
+
+
+def cap_per_page(ranking, page_of, cap: int):
+    """Keeps the order but lets at most `cap` passages of one page stay in place; the rest move to the end."""
+    seen: Dict[str, int] = {}
+    kept, moved = [], []
+    for idx, score in ranking:
+        p = page_of[idx]
+        if seen.get(p, 0) < cap:
+            seen[p] = seen.get(p, 0) + 1
+            kept.append((idx, score))
+        else:
+            moved.append((idx, score))
+    return kept + moved
 
 
 def pick_llm(gpu_gb: float) -> str:
@@ -87,10 +115,17 @@ class MockGenerator:
     'اختبار' so the repair pass can be tested."""
     model_name = "mock"
 
+    _SPLIT_AT = re.compile(r"[،,]?\s+و(?=(?:ما|ماذا|كيف|هل|متى|من|أين|لماذا|كم|أي)\s)")
+
     def generate(self, batches, batch_size=8):
         out = []
         for m in batches:
             u = m[-1]["content"]
+            if m[0]["content"] == rag.DECOMP_SYSTEM:      # question splitting: split at "… وما/وكيف …"
+                q = u.replace("السؤال:", "").strip().rstrip("؟?")
+                parts = [x.strip() for x in self._SPLIT_AT.split(q) if x.strip()]
+                out.append("\n".join(x + "؟" for x in parts) if len(parts) > 1 else rag.DECOMP_SIMPLE)
+                continue
             if "اختبار" in u and "تنبيه" not in u:
                 out.append("[1]")
                 continue
@@ -102,8 +137,15 @@ class MockGenerator:
 # ---------------------------------------------------------------- the system
 class BayanQA:
     def __init__(self, cache: Optional[BayanCache] = None, mode: Optional[str] = None, llm: Optional[str] = None,
-                 mock: Optional[bool] = None, log=print):
+                 mock: Optional[bool] = None, split: Optional[bool] = None, page_cap: Optional[int] = -1, log=print):
+        """split / page_cap: retrieval fixes for the hybrid retriever (None for page_cap = no cap; -1 = default)."""
         self.log = log
+        env_ret = os.environ.get("BAYAN_RETRIEVAL")  # e.g. "r1", "split", "cap", "split+cap"
+        if env_ret:
+            split = "split" in env_ret if split is None else split
+            page_cap = (PAGE_CAP if "cap" in env_ret else None) if page_cap == -1 else page_cap
+        self.split = DEFAULT_SPLIT if split is None else bool(split)
+        self.page_cap = DEFAULT_PAGE_CAP if page_cap == -1 else page_cap
         self.cache = cache or BayanCache()
         self.mock = bool(int(os.environ.get("BAYAN_MOCK", "0"))) if mock is None else mock
         self.hw = gpu_info()
@@ -120,6 +162,7 @@ class BayanQA:
         self.titles = dict(zip(m.document_id, m.title))
         self.publishers = dict(zip(m.document_id, m.publisher))
         self.pdf_file = dict(zip(P.document_id, P.file))
+        self.page_of = (P.document_id + ":" + P.pdf_page.astype(str)).tolist()
 
         self.bm25 = self._bm25()
         self.e5 = self.gate = self.reranker = self.gen = None
@@ -184,16 +227,56 @@ class BayanQA:
         return r
 
     def info(self) -> Dict[str, object]:
-        return {"mode": self.mode, "answer_model": self.llm, "prompt": rag.PROMPT_VERSION, **self.hw,
+        return {"mode": self.mode, "answer_model": self.llm, "prompt": rag.PROMPT_VERSION,
+                "retrieval": retrieval_tag(self.split, self.page_cap), **self.hw,
                 "cache_root": self.cache.root, "cached_answers": self.cache.count("answers"),
                 "passages": len(self.pid), "documents": len(self.titles), "load_seconds": round(self.load_seconds, 1)}
 
     def _tag(self) -> str:
         return "mock" if self.mock else "real"
 
-    def retrieve(self, questions: Sequence[str], retriever: str = "hybrid") -> List[List[tuple]]:
-        """Top passages per question, best first, as (passage index, score). Hybrid: RRF of BM25, e5 and GATE
-        (top 100 each), then the fused top 50 reranked by the cross-encoder. Results are cached per question."""
+    def split_questions(self, questions: Sequence[str]) -> List[List[str]]:
+        """Sub-questions per question ([] = simple question), written by the answer model and cached, so a question
+        is always searched the same way afterwards (whichever model splits it first, the split is reused)."""
+        keys = [make_key("subq", norm_question(q), rag.DECOMP_VERSION, self._tag()) for q in questions]
+        out: List[Optional[List[str]]] = [None] * len(questions)
+        for i, k in enumerate(keys):
+            hit = self.cache.get("subq", k)
+            if hit:
+                out[i] = list(hit["subquestions"])
+        todo = [i for i, r in enumerate(out) if r is None]
+        if todo and self.gen is not None:
+            raw = self.gen.generate([rag.decomp_messages(questions[i]) for i in todo], batch_size=8)
+            for i, text in zip(todo, raw):
+                out[i] = rag.parse_subquestions(text, questions[i])
+                self.cache.put("subq", keys[i], {"question": questions[i], "subquestions": out[i], "raw": text,
+                                                 "model": self.llm, "version": rag.DECOMP_VERSION})
+        return [r or [] for r in out]
+
+    def retrieve(self, questions: Sequence[str], retriever: str = "hybrid", split: Optional[bool] = None,
+                 page_cap: Optional[int] = -1) -> List[List[tuple]]:
+        """Top passages per question, best first, as (passage index, score). Hybrid = M5: RRF of BM25, e5 and GATE
+        (top 100 each), the fused top 50 reranked by the cross-encoder; then, when switched on, the retrieval
+        fixes: sub-question rankings fused with the question's own (RRF) and the per-page cap."""
+        split = self.split if split is None else split
+        page_cap = self.page_cap if page_cap == -1 else page_cap
+        base = self._ranked(questions, retriever)
+        if retriever != "hybrid" or self.mode != "full" or not (split or page_cap):
+            return base
+        subs_all = self.split_questions(questions) if split else [[] for _ in questions]
+        flat = list(dict.fromkeys(s for subs in subs_all for s in subs))
+        sub_rank = dict(zip(flat, self._ranked(flat, "hybrid"))) if flat else {}
+        out = []
+        for r, subs in zip(base, subs_all):
+            if subs:
+                r = br.rrf_fuse([r] + [sub_rank[x] for x in subs], k=RRF_K, depth=RERANK_DEPTH)
+            if page_cap:
+                r = cap_per_page(r, self.page_of, page_cap)
+            out.append([(int(a), float(b)) for a, b in r])
+        return out
+
+    def _ranked(self, questions: Sequence[str], retriever: str = "hybrid") -> List[List[tuple]]:
+        """M5 (or BM25) ranking per query string, cached."""
         assert retriever in RETRIEVERS
         keys = [make_key("ret", norm_question(q), retriever, RETRIEVAL_VERSION, self._tag()) for q in questions]
         out: List[Optional[list]] = [None] * len(questions)
@@ -227,9 +310,12 @@ class BayanQA:
                 "score": round(float(score), 4), "text": self.clean[idx]}
 
     # ---------------------------------------------------------------- answering
+    def retrieval_setting(self, retriever: str) -> str:
+        return retrieval_tag(self.split, self.page_cap) if retriever == "hybrid" else RETRIEVAL_VERSION
+
     def answer_key(self, question: str, retriever: str, k: int, llm: Optional[str] = None) -> str:
         return make_key("ans", norm_question(question), retriever, k, llm or self.llm, rag.PROMPT_VERSION,
-                        RETRIEVAL_VERSION)
+                        self.retrieval_setting(retriever))
 
     def ask(self, question: str, k: int = 5, retriever: str = "hybrid", use_cache: bool = True,
             cache_models: Optional[Sequence[str]] = None) -> Dict[str, object]:
@@ -258,6 +344,8 @@ class BayanQA:
 
         t0 = time.time()
         rankings = self.retrieve([questions[i] for i in todo], retriever)
+        subs_all = (self.split_questions([questions[i] for i in todo])
+                    if (self.split and retriever == "hybrid" and self.mode == "full") else [[] for _ in todo])
         t_ret = (time.time() - t0) / len(todo)
         tops = [r[:k] for r in rankings]
         passages = [[self._passage(n, idx, s) for n, (idx, s) in enumerate(top, 1)] for top in tops]
@@ -288,6 +376,7 @@ class BayanQA:
                                                        ("n", "passage_id", "document_id", "page", "title", "publisher")}
                                                       for n in nums],
                    "cited_pages": [] if abstained else cited_pages, "passages": ps, "retriever": retriever, "k": k,
+                   "retrieval": self.retrieval_setting(retriever), "subquestions": subs_all[j],
                    "model": self.llm, "prompt": rag.PROMPT_VERSION, "from_cache": False,
                    "timings": {"retrieval_s": round(t_ret, 2), "generation_s": round(t_gen, 2)},
                    "created": time.strftime("%Y-%m-%d %H:%M:%S")}
