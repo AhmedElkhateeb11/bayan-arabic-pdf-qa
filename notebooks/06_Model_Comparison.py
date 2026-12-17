@@ -12,7 +12,7 @@
 # | Model | Size | Why it is a candidate |
 # |---|---|---|
 # | Qwen/Qwen2.5-7B-Instruct | 7.6B | the current answer model |
-# | Qwen/Qwen3.5-9B | 9B (+ vision encoder, kept off the GPU) | newer generation of the same family; thinking mode off |
+# | Qwen/Qwen3.5-9B | 9B (its vision encoder is not loaded on the GPU) | newer generation of the same family; thinking mode off |
 # | Qwen/Qwen3.5-4B | 4B | newer generation, half the size of the current model |
 # | humain-ai/ALLaM-7B-Instruct-preview | 7B | trained for Arabic (SDAIA / HUMAIN) |
 #
@@ -61,7 +61,8 @@ if IN_COLAB:
     else:
         subprocess.run(["git", "clone", "-q", "--depth", "1",
                         "https://github.com/AhmedElkhateeb11/bayan-arabic-pdf-qa.git", REPO], check=True)
-    PKGS = ["bm25s==0.2.14", "pymupdf==1.28.2", "wordfreq==3.1.1", "pypdf==6.21.2", "sentencepiece"]
+    PKGS = ["bm25s==0.2.14", "pymupdf==1.28.2", "wordfreq==3.1.1", "pypdf==6.21.2",
+            "sentencepiece==0.2.2"]  # 0.2.3 needs protobuf ≥ 7.36 (Colab has 6.33): ALLaM's tokenizer would not load
     WHEELS = f"{CACHE}/wheels"
     os.makedirs(WHEELS, exist_ok=True)
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--find-links", WHEELS, *PKGS], check=True)

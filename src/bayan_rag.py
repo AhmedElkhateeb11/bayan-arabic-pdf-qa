@@ -203,7 +203,7 @@ class Generator:
     """Chat LLM wrapper (Hugging Face transformers). Greedy decoding for reproducibility.
 
     Works with text models (Qwen2.5, ALLaM/Llama) and with multimodal checkpoints used for text only (Qwen3.5):
-    their vision encoder stays in CPU memory, so only the language model takes GPU memory. Thinking mode is
+    their vision encoder is dropped, so only the language model takes GPU memory. Thinking mode is
     switched off (chat templates without it ignore the flag, so Qwen2.5 prompts are unchanged)."""
 
     def __init__(self, model_name: str = "Qwen/Qwen2.5-7B-Instruct", max_new_tokens: int = 200,
@@ -303,13 +303,12 @@ def _load_text_model(src: str, cfg, torch_dtype):
             errors.append(f"{cls_name}: {e}")
     if model is None:
         raise ValueError(f"cannot load {src} for text generation: {errors}")
+    # The vision encoder is only used for images: drop it, so the GPU holds the language model alone and every
+    # weight is on one device (transformers places e.g. the suppressed-token list on the model's first weight)
     owner, name = _vision_module(model)
-    vision = getattr(owner, name) if owner is not None else None
-    if vision is not None:
-        setattr(owner, name, None)        # moved to the GPU without the vision encoder ...
+    if owner is not None:
+        setattr(owner, name, None)
     model.to("cuda" if torch.cuda.is_available() else "cpu")
-    if vision is not None:
-        setattr(owner, name, vision)      # ... which stays in CPU memory (not used for text)
     return model
 
 
