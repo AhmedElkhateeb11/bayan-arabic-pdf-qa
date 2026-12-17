@@ -34,35 +34,136 @@ def closed_book_messages(question: str) -> List[Dict[str, str]]:
             {"role": "user", "content": f"السؤال: {question}\nالإجابة:"}]
 
 
+# ---------------------------------------------------------------- prompt v2 (final system)
+# Changes after the Milestone 2 error analysis: the answer comes first and the passage number after it (no
+# citation-only replies), Arabic only, every item for list questions. One worked example, written for this
+# prompt (not taken from the evaluation set), shows the expected form.
+PROMPT_VERSION = "v2"
+SYSTEM_RAG_V2 = (
+    "أنت «بيان»، مساعد يجيب عن الأسئلة باللغة العربية الفصحى اعتمادًا فقط على المقاطع المرقّمة المرفقة من وثائق رسمية.\n"
+    "القواعد:\n"
+    "1. اكتب الإجابة نفسها أولًا في جملة أو جملتين، ثم ضع رقم المقطع الذي استندت إليه بين قوسين معقوفين في آخرها، مثل [2].\n"
+    "2. لا تكتب أرقام المقاطع وحدها من غير إجابة.\n"
+    "3. إذا طلب السؤال قائمة فاذكر جميع العناصر الواردة في المقاطع.\n"
+    "4. اكتب بالعربية فقط، ولا تستخدم الإنجليزية أو الصينية أو أي لغة أخرى إلا لاسم ورد في المقطع كما هو.\n"
+    "5. لا تستخدم أي معلومة من خارج المقاطع.\n"
+    f"6. إذا لم تكن المقاطع تحتوي على الإجابة فاكتب هذه الجملة فقط: {ABSTAIN_TEXT}"
+)
+EXAMPLE_USER = (
+    "المقاطع:\n"
+    "[1] يهدف البرنامج إلى تعزيز مهارات إدارة البيانات الصحية لدى العاملين في المستشفيات.\n\n"
+    "[2] تُعقد الدورة التدريبية في مدينة الإسكندرية لمدة خمسة أيام، ويشارك فيها ثلاثون متدربًا.\n\n"
+    "السؤال: كم يومًا تستغرق الدورة التدريبية؟\nالإجابة:"
+)
+EXAMPLE_ANSWER = "تستغرق الدورة التدريبية خمسة أيام [2]."
+REPAIR_NOTE = ("تنبيه: اكتب الإجابة كاملة بالعربية أولًا ثم رقم المقطع بين قوسين معقوفين، ولا تكتب أرقام المقاطع وحدها "
+               "ولا تستخدم لغة غير العربية.")
+
+
+def rag_messages_v2(question: str, passages: Sequence[str], repair: bool = False) -> List[Dict[str, str]]:
+    ctx = "\n\n".join(f"[{i}] {p}" for i, p in enumerate(passages, 1))
+    user = f"المقاطع:\n{ctx}\n\nالسؤال: {question}\nالإجابة:"
+    if repair:
+        user = f"{REPAIR_NOTE}\n\n{user}"
+    return [{"role": "system", "content": SYSTEM_RAG_V2},
+            {"role": "user", "content": EXAMPLE_USER},
+            {"role": "assistant", "content": EXAMPLE_ANSWER},
+            {"role": "user", "content": user}]
+
+
+_ARABIC_WORD = re.compile(r"[\u0621-\u064A]{2,}")
+_CJK = re.compile(r"[\u3000-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF]")
+_LATIN_WORD = re.compile(r"[A-Za-z]{3,}")
+
+
+_DIGIT = re.compile(r"[0-9\u0660-\u0669\u06F0-\u06F9]")
+
+
+def output_problem(text: str, passages: Sequence[str] = ()) -> Optional[str]:
+    """Why a raw answer needs a second try, or None.
+    'cjk': Chinese/Japanese/Korean characters; 'empty': nothing left once citation marks are removed — no Arabic
+    word, number or Latin word (citation-only output such as "[1] [2]"); 'latin': three or more Latin words that do
+    not occur in the passages (names copied from a passage are allowed), or Latin words and no Arabic at all.
+    Short answers such as "6 أشهر [1]", "3 [3]" or a one-word name are fine. The abstention sentence is fine."""
+    clean = _CITE.sub("", text or "").strip()
+    if is_abstention(clean):
+        return None
+    if _CJK.search(clean):
+        return "cjk"
+    arabic = _ARABIC_WORD.findall(clean)
+    latin = _LATIN_WORD.findall(clean)
+    if not (arabic or latin or _DIGIT.search(clean)):
+        return "empty"
+    ctx = " ".join(passages).lower()
+    foreign = [w for w in latin if w.lower() not in ctx]
+    if len(foreign) >= 3 or (foreign and not arabic):
+        return "latin"
+    return None
+
+
+def generate_v2(gen, questions: Sequence[str], passages: Sequence[Sequence[str]], batch_size: int = 8):
+    """Prompt v2 with one repair pass: answers with a problem (output_problem) are generated again once with a
+    stricter instruction. Returns (final raw outputs, first-pass outputs, problems found in the first pass)."""
+    first = gen.generate([rag_messages_v2(q, p) for q, p in zip(questions, passages)], batch_size=batch_size)
+    problems = [output_problem(o, p) for o, p in zip(first, passages)]
+    redo = [i for i, pr in enumerate(problems) if pr]
+    final = list(first)
+    if redo:
+        second = gen.generate([rag_messages_v2(questions[i], passages[i], repair=True) for i in redo],
+                              batch_size=batch_size)
+        for i, o in zip(redo, second):
+            final[i] = o
+    return final, first, problems
+
+
 _CITE = re.compile(r"\[\s*(\d+(?:\s*[،,]\s*\d+)*)\s*\]")
 
 
-def parse_answer(text: str, passage_pages: Sequence[str]) -> Tuple[str, bool, List[str]]:
-    """Return (answer without citation marks, abstained?, cited 'document_id:page' list)."""
+_REFUSAL = re.compile(r"(لم|لا)\s+(يتم|تتم)?\s*(ذكر|يذكر|تذكر|يُذكر|تُذكر|يرد|ترد|تحتوي|يحتوي|تتضمن|يتضمن|توضح|يوضح|"
+                      r"تشير|يشير)[^.]{0,80}(المقاطع|النصوص|المقطع)")
+
+
+def is_refusal(text: str) -> bool:
+    """A refusal in the model's own words ('the passages do not mention ...') with no passage cited."""
+    return bool(_REFUSAL.search(text or "")) and not _CITE.search(text or "")
+
+
+def parse_answer(text: str, passage_pages: Sequence[str],
+                 detect_refusal: bool = False) -> Tuple[str, bool, List[str]]:
+    """Return (answer without citation marks, abstained?, cited 'document_id:page' list).
+    detect_refusal=True (final system) also counts a free-form refusal as abstention; Milestone 2 used False."""
     text = (text or "").strip()
     nums: List[int] = []
     for m in _CITE.finditer(text):
         nums += [int(n) for n in re.split(r"[،,]", m.group(1)) if n.strip().isdigit()]
     cited = [passage_pages[n - 1] for n in dict.fromkeys(nums) if 1 <= n <= len(passage_pages)]
     clean = _CITE.sub("", text).strip()
-    return clean, is_abstention(clean), cited
+    abstained = is_abstention(clean) or (detect_refusal and is_refusal(text))
+    return clean, abstained, cited
 
 
 class Generator:
     """Chat LLM wrapper (Hugging Face transformers). Greedy decoding for reproducibility."""
 
     def __init__(self, model_name: str = "Qwen/Qwen2.5-7B-Instruct", max_new_tokens: int = 200,
-                 dtype: str = "bfloat16"):
+                 dtype: str = "bfloat16", model_path: Optional[str] = None, suppress_cjk: bool = False,
+                 cjk_cache: Optional[str] = None):
+        """model_path: a local copy of the weights (e.g. copied from the Drive cache); model_name is still the
+        name reported. suppress_cjk: never emit tokens that contain Chinese/Japanese/Korean characters (final
+        system; Milestone 2 ran without it)."""
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
-        self.tok = AutoTokenizer.from_pretrained(model_name)
+        src = model_path or model_name
+        self.model_name = model_name
+        self.tok = AutoTokenizer.from_pretrained(src)
         self.tok.padding_side = "left"
         if self.tok.pad_token is None:
             self.tok.pad_token = self.tok.eos_token
         self.model = AutoModelForCausalLM.from_pretrained(
-            model_name, torch_dtype=getattr(torch, dtype), device_map="auto")
+            src, torch_dtype=getattr(torch, dtype), device_map="auto")
         self.model.eval()
         self.max_new_tokens = max_new_tokens
+        self.suppress = cjk_token_ids(self.tok, cjk_cache) if suppress_cjk else None
 
     def generate(self, batches: Sequence[List[Dict[str, str]]], batch_size: int = 8) -> List[str]:
         """Greedy generation. Prompts are processed longest-first so padding is small, and the batch is halved
@@ -79,7 +180,8 @@ class Generator:
             try:
                 with torch.no_grad():
                     gen = self.model.generate(**enc, max_new_tokens=self.max_new_tokens, do_sample=False,
-                                              pad_token_id=self.tok.pad_token_id)
+                                              pad_token_id=self.tok.pad_token_id,
+                                              suppress_tokens=self.suppress or None)
             except torch.cuda.OutOfMemoryError:
                 del enc
                 torch.cuda.empty_cache()
@@ -94,3 +196,44 @@ class Generator:
             del enc, gen
             i += len(idx)
         return [outs[j] for j in range(len(prompts))]
+
+
+# ---------------------------------------------------------------- CJK token list
+def _bytes_to_unicode() -> Dict[int, str]:
+    """The GPT-2 byte <-> printable-character table used by byte-level BPE tokenizers such as Qwen's."""
+    bs = list(range(ord("!"), ord("~") + 1)) + list(range(ord("¡"), ord("¬") + 1)) + list(range(ord("®"), ord("ÿ") + 1))
+    cs = bs[:]
+    n = 0
+    for b in range(256):
+        if b not in bs:
+            bs.append(b)
+            cs.append(256 + n)
+            n += 1
+    return dict(zip(bs, map(chr, cs)))
+
+
+def cjk_token_ids(tok, cache_path: Optional[str] = None) -> List[int]:
+    """Ids of vocabulary tokens whose bytes contain a UTF-8 lead byte of U+3000-U+DFFF (CJK symbols, kana,
+    ideographs, Hangul): 0xE3-0xED. Arabic (2-byte, 0xD8-0xDB) and punctuation such as '…' or '–' (0xE2) are
+    untouched. The list is computed once per tokenizer and can be cached as JSON."""
+    import json
+    import os
+    if cache_path and os.path.exists(cache_path):
+        return json.load(open(cache_path))
+    dec = {c: b for b, c in _bytes_to_unicode().items()}
+    special = set(getattr(tok, "all_special_ids", []) or [])
+    ids = []
+    for token, i in tok.get_vocab().items():
+        if i in special:
+            continue
+        try:
+            raw = bytes(dec[c] for c in token)
+        except KeyError:
+            continue  # added/special tokens are not byte-encoded
+        if any(0xE3 <= b <= 0xED for b in raw):
+            ids.append(i)
+    ids.sort()
+    if cache_path:
+        os.makedirs(os.path.dirname(cache_path) or ".", exist_ok=True)
+        json.dump(ids, open(cache_path, "w"))
+    return ids

@@ -88,6 +88,59 @@ def normalize_answer(text: str) -> List[str]:
     return [_ARTICLE.sub("", t) for t in normalize_for_retrieval(text).split()]
 
 
+# Number words after normalize_answer (ة -> ه, article removed). Feminine/masculine and case forms map to
+# the same value. Used only by the numeral-aware scores; the original scores are unchanged.
+_UNITS = {"واحد": 1, "واحده": 1, "اثنان": 2, "اثنين": 2, "اثنتان": 2, "اثنتين": 2, "ثلاث": 3, "ثلاثه": 3,
+          "اربع": 4, "اربعه": 4, "خمس": 5, "خمسه": 5, "ست": 6, "سته": 6, "سبع": 7, "سبعه": 7, "ثمان": 8,
+          "ثماني": 8, "ثمانيه": 8, "تسع": 9, "تسعه": 9}
+_TENS = {"عشر": 10, "عشره": 10, "عشرون": 20, "عشرين": 20, "ثلاثون": 30, "ثلاثين": 30, "اربعون": 40,
+         "اربعين": 40, "خمسون": 50, "خمسين": 50, "ستون": 60, "ستين": 60, "سبعون": 70, "سبعين": 70,
+         "ثمانون": 80, "ثمانين": 80, "تسعون": 90, "تسعين": 90}
+_BIG = {"مايه": 100, "مييه": 100, "ميه": 100, "مائه": 100, "مئه": 100, "الف": 1000}
+
+
+def _num_value(tok: str):
+    for table in (_UNITS, _TENS, _BIG):
+        if tok in table:
+            return table[tok]
+    return None
+
+
+def numerals_to_digits(tokens: List[str]) -> List[str]:
+    """Replace runs of Arabic number words with one digit token: 'خمسه عشر' -> '15', 'خمسه وعشرون' -> '25',
+    'سته' -> '6'. A run may join words with a leading و ('وعشرون')."""
+    out: List[str] = []
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+        v = _num_value(t)
+        if v is None:
+            out.append(t)
+            i += 1
+            continue
+        total, j = v, i + 1
+        while j < len(tokens):
+            nxt = tokens[j][1:] if tokens[j].startswith("و") and _num_value(tokens[j][1:]) is not None else tokens[j]
+            w = _num_value(nxt)
+            if w is None:
+                break
+            if w == 10 and total < 10:          # خمسه عشر = 15
+                total += 10
+            elif w in (100, 1000) and total < w:
+                total *= w
+            else:
+                total += w
+            j += 1
+        out.append(str(total))
+        i = j
+    return out
+
+
+def normalize_answer_num(text: str) -> List[str]:
+    """normalize_answer plus number words written as digits, so '6 اشهر' and 'سته اشهر' match."""
+    return numerals_to_digits(normalize_answer(text))
+
+
 def exact_match(pred: str, golds: Sequence[str]) -> float:
     p = normalize_answer(pred)
     return float(any(p == normalize_answer(g) for g in golds if g))
@@ -118,6 +171,37 @@ def answer_recall(pred: str, golds: Sequence[str]) -> float:
         if gt:
             best = max(best, sum((p & gt).values()) / sum(gt.values()))
     return best
+
+
+def _overlap_scores(p: List[str], gt: List[str]):
+    common = collections.Counter(p) & collections.Counter(gt)
+    same = sum(common.values())
+    if not p or not gt or same == 0:
+        return 0.0, 0.0
+    prec, rec = same / len(p), same / len(gt)
+    return 2 * prec * rec / (prec + rec), rec
+
+
+def token_f1_num(pred: str, golds: Sequence[str]) -> float:
+    """token_f1 with numeral normalisation (normalize_answer_num)."""
+    p = normalize_answer_num(pred)
+    return max([_overlap_scores(p, normalize_answer_num(g))[0] for g in golds if g] or [0.0])
+
+
+def answer_recall_num(pred: str, golds: Sequence[str]) -> float:
+    """answer_recall with numeral normalisation."""
+    p = collections.Counter(normalize_answer_num(pred))
+    best = 0.0
+    for g in golds:
+        gt = collections.Counter(normalize_answer_num(g))
+        if gt:
+            best = max(best, sum((p & gt).values()) / sum(gt.values()))
+    return best
+
+
+def exact_match_num(pred: str, golds: Sequence[str]) -> float:
+    p = normalize_answer_num(pred)
+    return float(any(p == normalize_answer_num(g) for g in golds if g))
 
 
 def is_abstention(text: str) -> bool:

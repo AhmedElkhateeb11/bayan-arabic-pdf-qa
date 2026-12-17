@@ -1,5 +1,7 @@
 cache/
-results/
+results/*
+!results/milestone2/
+!results/final/
 __pycache__/
 .ipynb_checkpoints/
 *.pyc
