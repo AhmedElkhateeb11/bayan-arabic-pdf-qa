@@ -151,6 +151,11 @@ if go and q.strip():
         st.session_state.reference = ex
 
 
+def pg(item: dict) -> str:
+    """The page number printed in the document; the file position if unknown."""
+    return str(item.get("printed_page") or item["page"])
+
+
 def answer_card(res: dict, title: str = ""):
     if res.get("error"):
         st.error(res["error"])
@@ -164,7 +169,7 @@ def answer_card(res: dict, title: str = ""):
         cls = "answer abstain" if res["abstained"] else "answer"
         st.markdown(f"<div class='{cls}' dir='rtl'>{html.escape(res['answer'] or '')}</div>", unsafe_allow_html=True)
         if res["citations"]:
-            chips = "".join(f"<span class='cite'><b>[{c['n']}]</b> {html.escape(c['title'])} · صفحة {c['page']}</span>"
+            chips = "".join(f"<span class='cite'><b>[{c['n']}]</b> {html.escape(c['title'])} · صفحة {pg(c)}</span>"
                             for c in res["citations"])
             st.markdown(f"<div class='cites'>{chips}</div>", unsafe_allow_html=True)
     t = res.get("timings", {})
@@ -204,7 +209,8 @@ if res:
                 st.caption("لا توجد صفحات مستشهد بها (امتنع النظام عن الإجابة أو لم يستشهد بمقطع).")
             for c in cites:
                 png = page_png(c["document_id"], c["page"])
-                st.markdown(f"**[{c['n']}] {html.escape(c['title'])}** — {c['publisher']} — صفحة {c['page']}")
+                st.markdown(f"**[{c['n']}] {html.escape(c['title'])}** — {c['publisher']} — صفحة {pg(c)}"
+                            + (f" (الصفحة {c['page']} في ملف PDF)" if pg(c) != str(c["page"]) else ""))
                 if png:
                     st.image(png, width=620)
         with tabs[1]:
@@ -212,7 +218,7 @@ if res:
             for p in res.get("passages", []):
                 cls = "passage cited" if p["n"] in cited else "passage"
                 st.markdown(f"<div class='{cls}'><div class='head'><b>[{p['n']}]</b> {html.escape(p['title'])} · صفحة "
-                            f"{p['page']} · <span dir='ltr'>{p['passage_id']} · score {p['score']}</span></div>"
+                            f"{pg(p)} · <span dir='ltr'>{p['passage_id']} · score {p['score']}</span></div>"
                             f"<div class='body' dir='rtl'>{html.escape(p['text'])}</div></div>", unsafe_allow_html=True)
         with tabs[2]:
             st.json({k_: res.get(k_) for k_ in ("model", "prompt", "retriever", "retrieval", "subquestions", "k",

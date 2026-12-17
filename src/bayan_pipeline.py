@@ -21,6 +21,7 @@ from typing import Dict, List, Optional, Sequence
 import numpy as np
 import pandas as pd
 
+import bayan_pages
 import bayan_preprocess as bp
 import bayan_rag as rag
 import bayan_retrieval as br
@@ -163,6 +164,7 @@ class BayanQA:
         self.publishers = dict(zip(m.document_id, m.publisher))
         self.pdf_file = dict(zip(P.document_id, P.file))
         self.page_of = (P.document_id + ":" + P.pdf_page.astype(str)).tolist()
+        self.printed = bayan_pages.load_page_labels()   # (document, pdf_page) → number printed on the page
 
         self.bm25 = self._bm25()
         self.e5 = self.gate = self.reranker = self.gen = None
@@ -303,6 +305,17 @@ class BayanQA:
                                                           "ranking": out[i]})
         return out  # type: ignore[return-value]
 
+    def printed_page(self, document_id: str, page: int) -> str:
+        """The page number printed in the document (what a reader looks for); `page` is the position in the file."""
+        return self.printed.get((document_id, int(page)), str(page))
+
+    def _with_printed_pages(self, res: Optional[dict]) -> Optional[dict]:
+        """Adds printed page numbers to citations and passages, also of answers cached before they existed."""
+        if res:
+            for item in (res.get("citations") or []) + (res.get("passages") or []):
+                item["printed_page"] = self.printed_page(item["document_id"], item["page"])
+        return res
+
     def _passage(self, n: int, idx: int, score: float) -> Dict[str, object]:
         doc = self.P.document_id[idx]
         return {"n": n, "passage_id": self.pid[idx], "document_id": doc, "page": int(self.P.pdf_page[idx]),
@@ -340,7 +353,7 @@ class BayanQA:
                         break
         todo = [i for i, r in enumerate(results) if r is None]
         if not todo:
-            return results  # type: ignore[return-value]
+            return [self._with_printed_pages(r) for r in results]  # type: ignore[misc]
 
         t0 = time.time()
         rankings = self.retrieve([questions[i] for i in todo], retriever)
@@ -355,7 +368,7 @@ class BayanQA:
                 results[i] = {"question": questions[i], "answer": None, "abstained": False, "status": "no_gpu",
                               "citations": [], "passages": ps, "retriever": "bm25", "k": k, "model": None,
                               "from_cache": False, "timings": {"retrieval_s": round(t_ret, 2), "generation_s": 0}}
-            return results  # type: ignore[return-value]
+            return [self._with_printed_pages(r) for r in results]  # type: ignore[misc]
 
         t1 = time.time()
         texts = [[p["text"] for p in ps] for ps in passages]
@@ -382,7 +395,7 @@ class BayanQA:
                    "created": time.strftime("%Y-%m-%d %H:%M:%S")}
             self.cache.put("answers", akeys[i], res)
             results[i] = res
-        return results  # type: ignore[return-value]
+        return [self._with_printed_pages(r) for r in results]  # type: ignore[misc]
 
     # ---------------------------------------------------------------- PDF pages
     def pdf_path(self, document_id: str) -> str:
