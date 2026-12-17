@@ -76,8 +76,11 @@ def ask(req: Ask):
     if req.retriever not in bpl.RETRIEVERS or req.k not in (3, 5):
         raise HTTPException(400, "retriever must be hybrid or bm25, k 3 or 5")
     with LOCK:
-        # the demo shows the best cached answer of either model, so it is the same on any GPU (or none)
-        models = [qa.llm] + [m for m in (bpl.LLM_7B, bpl.LLM_3B) if m != qa.llm] if qa.mock else [bpl.LLM_7B, bpl.LLM_3B]
+        # the final model's cached answer first, so a question shows the same answer on any GPU (or none);
+        # on a T4 (Qwen2.5-3B loaded) a question the final model never answered is answered by the 3B model
+        models = [qa.llm] if qa.mock else [bpl.LLM_FINAL] + ([qa.llm] if qa.llm and qa.llm != bpl.LLM_FINAL else [])
+        if qa.mode != "full":
+            models = [bpl.LLM_FINAL, bpl.LLM_3B]
         return qa.ask(q, k=req.k, retriever=req.retriever, use_cache=req.use_cache, cache_models=models)
 
 

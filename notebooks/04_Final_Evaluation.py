@@ -13,19 +13,22 @@
 #    add numeral-aware scores beside the original ones.
 # 2. **Same retrieval**: re-run the final system's retrieval (BM25, multilingual-e5, GATE, RRF, bge reranker) and
 #    compare it with Milestone 2's.
-# 3. **Final answer generator (prompt v2)**: answer first, then cite; Arabic only; CJK tokens blocked while decoding;
-#    one repair pass for empty, citation-only, Chinese or mostly-English output; free-form refusals parsed as
-#    abstentions. Run on **dev first** (sanity check), then once on **test**, with Qwen2.5-3B (directly comparable to
-#    Milestone 2) and Qwen2.5-7B when the GPU has ≥ 20 GB.
+# 3. **Final answer generator (prompt v2.1)**: answer first, then cite; Arabic only; CJK tokens blocked while
+#    decoding; one repair pass for empty, citation-only, Chinese or English output; free-form refusals parsed as
+#    abstentions. Run on **dev first** (sanity check), then once on **test**, with three answer models:
+#    **Qwen2.5-3B** (Milestone 2's model: the effect of the generator fixes alone), **Qwen2.5-7B** (a larger model of
+#    the same family) and **Qwen3.5-4B**, the final system's answer model, chosen on dev in `06_Model_Comparison`
+#    (Qwen3.5-9B and ALLaM-7B were also compared there). The 7B and 4B models need a GPU with ≥ 20 GB.
 # 4. **Before/after table**, and a re-check of the 99 Milestone 2 failures.
 #
-# **Leakage note.** The fixes were motivated by test-set failures found in Milestone 2's error analysis. They are generic
-# — output format and language, not content — and contain nothing from the evaluation set (the prompt's worked example
-# was written by us). No setting is tuned here: the retrieval settings are Milestone 2's (tuned on dev), and the new
-# generator is checked on dev before its single run on test.
+# **Leakage note.** The generator fixes were motivated by test-set failures found in Milestone 2's error analysis. They
+# are generic — output format and language, not content — and contain nothing from the evaluation set (the prompt's
+# worked example was written by us). Every later choice was made on dev only: the retrieval fixes (rejected,
+# `05_Retrieval_Fixes`) and the answer model (`06_Model_Comparison`). No setting is tuned here: the test set is run
+# once, after the dev check.
 #
-# **Runtime.** Colab → *Runtime → Change runtime type → GPU* (L4 or A100 recommended: both models run; a T4 runs the
-# 3B model only). About 20–40 minutes on an L4 the first time; a re-run reads every answer from the Drive cache in
+# **Runtime.** Colab → *Runtime → Change runtime type → GPU* (L4 or A100 recommended: all three models run; a T4 runs
+# the 3B model only). About 30–40 minutes on an L4 the first time; a re-run reads every answer from the Drive cache in
 # seconds. Answers are written to the same cache the demo uses, so a test question asked in the demo with these
 # settings returns exactly the evaluated answer.
 
@@ -37,6 +40,14 @@ import json, os, shutil, subprocess, sys, time
 
 IN_COLAB = "google.colab" in sys.modules
 MOCK = bool(int(os.environ.get("BAYAN_MOCK", "0")))  # offline test with stand-in models (no GPU, no downloads)
+
+# The final answer model (Qwen3.5) needs a recent transformers. Upgrading needs one restart, then Run all again.
+from transformers.models.auto.configuration_auto import CONFIG_MAPPING_NAMES
+if "qwen3_5" not in CONFIG_MAPPING_NAMES and not MOCK:
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-U", "transformers"], check=True)
+    print("transformers was upgraded for Qwen3.5. The session restarts now — afterwards choose Runtime → Run all.")
+    if IN_COLAB:
+        os.kill(os.getpid(), 9)
 
 if IN_COLAB:
     from google.colab import drive
@@ -172,12 +183,12 @@ M2_TABLE.to_csv(os.path.join(OUT, "m2_reproduction_numeral_aware.csv"))
 # %%
 qa = bpl.BayanQA(llm=bpl.LLM_3B)
 GPU_GB = qa.hw["gpu_gb"]
-MODELS = [bpl.LLM_3B] + ([bpl.LLM_7B] if (GPU_GB >= 20 or MOCK) else [])
+MODELS = [bpl.LLM_3B] + ([bpl.LLM_7B, bpl.LLM_FINAL] if (GPU_GB >= 20 or MOCK) else [])
 BATCH = 16 if GPU_GB >= 40 else 8 if GPU_GB >= 20 else 4
 print(json.dumps(qa.info(), ensure_ascii=False))
 print("answer models to evaluate:", MODELS, "| batch:", BATCH)
 if len(MODELS) == 1:
-    print("This GPU has < 20 GB: only the 3B model is evaluated. Use an L4 or A100 runtime to add the 7B model.")
+    print("This GPU has < 20 GB: only the 3B model is evaluated. Use an L4 or A100 runtime for the 7B and final models.")
 
 # %% [markdown]
 # ## 4. Retrieval: same as Milestone 2?

@@ -1,6 +1,6 @@
 """Bayan question answering — the final system, shared by the demo app and the final evaluation.
 
-    qa = BayanQA()                      # GPU: hybrid retrieval + reranker + Qwen (prompt v2, CJK blocked, repair pass)
+    qa = BayanQA()                      # GPU: hybrid retrieval + reranker + Qwen3.5-4B (prompt v2.1, CJK blocked, repair)
     r = qa.ask("ما مدة حماية حق المؤلف؟")  # dict: answer, abstained, citations, passages, timings, from_cache
     png = qa.render_page(r["citations"][0]["document_id"], r["citations"][0]["page"])
 
@@ -32,6 +32,7 @@ GATE = "Omartificial-Intelligence-Space/GATE-AraBert-v1"
 RERANKER = "BAAI/bge-reranker-v2-m3"
 LLM_7B = "Qwen/Qwen2.5-7B-Instruct"
 LLM_3B = "Qwen/Qwen2.5-3B-Instruct"
+LLM_FINAL = "Qwen/Qwen3.5-4B"        # the final answer model, chosen on the dev split (06_Model_Comparison)
 BM25_K1, BM25_B = 1.2, 0.9          # tuned on the dev split in Milestone 2
 RRF_K, RRF_WEIGHTS = 20, (1.0, 1.0, 1.0)
 FIRST_DEPTH, RERANK_DEPTH = 100, 50
@@ -68,8 +69,9 @@ def cap_per_page(ranking, page_of, cap: int):
 
 
 def pick_llm(gpu_gb: float) -> str:
-    """Qwen2.5-7B on GPUs with at least 20 GB (L4, A100), 3B otherwise (T4), as in Milestone 2."""
-    return LLM_7B if gpu_gb >= 20 else LLM_3B
+    """The final answer model (Qwen3.5-4B) on GPUs with at least 20 GB (L4, A100); on smaller GPUs (T4) the
+    Qwen2.5-3B model, which Milestone 2 ran on a T4 and the final evaluation also scores."""
+    return LLM_FINAL if gpu_gb >= 20 else LLM_3B
 
 
 def gpu_info() -> Dict[str, object]:
@@ -342,9 +344,10 @@ class BayanQA:
                   batch_size: int = 4, cache_models: Optional[Sequence[str]] = None) -> List[Dict[str, object]]:
         """Answer questions, reusing cached answers. ``cache_models`` is the order in which cached answers of
         answer models are looked up: by default only the model loaded now (what the evaluation needs); the demo
-        passes (7B, 3B), so a question answered once shows the same answer on any GPU, or with none."""
+        looks up the final model's answers first, so a question answered once shows the same answer on any GPU,
+        or with none."""
         if cache_models is None:
-            cache_models = [self.llm] if self.mode == "full" else [LLM_7B, LLM_3B]
+            cache_models = [self.llm] if self.mode == "full" else [LLM_FINAL, LLM_3B]
         akeys = [self.answer_key(q, retriever, k) for q in questions]
         results: List[Optional[dict]] = [None] * len(questions)
         if use_cache:

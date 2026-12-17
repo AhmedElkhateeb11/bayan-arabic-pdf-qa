@@ -114,7 +114,7 @@ with st.sidebar:
 # ---------------------------------------------------------------- header
 st.markdown("""<div class="hero"><h1>بيان</h1>
 <div class="sub">اسأل بالعربية عن وثائق رسمية من منظمة الصحة العالمية واليونسكو والويبو والاتحاد الدولي للاتصالات، واحصل على إجابة موثّقة برقم الصفحة.</div>
-<span class="pill">24 Arabic PDFs · 6,729 passages</span><span class="pill">BM25 + e5 + GATE → reranker → Qwen2.5</span><span class="pill">text layer only — no OCR</span>
+<span class="pill">24 Arabic PDFs · 6,729 passages</span><span class="pill">BM25 + e5 + GATE → reranker → Qwen3.5</span><span class="pill">text layer only — no OCR</span>
 </div>""", unsafe_allow_html=True)
 st.write("")
 

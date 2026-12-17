@@ -7,7 +7,7 @@
 # | Step | What happens | First run | Later runs |
 # |---|---|---|---|
 # | 1–3 | GPU check, Google Drive, latest code, packages (from the Drive wheel cache) | ~2 min | ~1 min |
-# | 4 | Model server: loads BM25, multilingual-e5-large, GATE, the reranker and Qwen2.5 | ~10–20 min (downloads, then saves to Drive) | ~3–5 min (copies from Drive) |
+# | 4 | Model server: loads BM25, multilingual-e5-large, GATE, the reranker and the answer model (Qwen3.5-4B; Qwen2.5-3B on a T4) | ~10 min (downloads, then saves to Drive) | ~4–6 min (copies from Drive) |
 # | 5 | Warm-up: the prepared questions are answered once and cached on Drive | ~3 min | seconds (from the cache) |
 # | 6–7 | Streamlit + ngrok link | seconds | seconds |
 #
@@ -15,7 +15,8 @@
 # your ngrok authtoken (free account: dashboard.ngrok.com → *Your Authtoken*) and switch on *Notebook access*. That is
 # the only secret needed. The public address changes every session; step 7 prints it.
 #
-# **Runtime:** *Runtime → Change runtime type → GPU* (L4 or A100 runs the 7B answer model, T4 the 3B model). Then
+# **Runtime:** *Runtime → Change runtime type → GPU* (L4 or A100 runs the final answer model, Qwen3.5-4B; a T4 runs
+# Qwen2.5-3B, and still shows the final model's answers for questions already in the cache). Then
 # *Runtime → Run all*. Without a GPU the app still opens, in *cached mode*: prepared questions answer from the cache.
 #
 # Everything slow or meant to stay the same is cached in `MyDrive/bayan_cache` (model weights, passage
@@ -65,6 +66,12 @@ if not any(f.endswith(".whl") for f in os.listdir(WHEELS)):
     print("first run: saving packages to the Drive wheel cache …")
     subprocess.run([sys.executable, "-m", "pip", "download", "-q", "-d", WHEELS, *PKGS], check=False)
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--find-links", WHEELS, *PKGS], check=True)
+# the answer model (Qwen3.5) needs a recent transformers; the model server is a separate process, so an upgrade
+# here takes effect without restarting this notebook
+if subprocess.run([sys.executable, "-c", "from transformers.models.auto.configuration_auto import CONFIG_MAPPING_NAMES as m; "
+                   "assert 'qwen3_5' in m"], capture_output=True).returncode != 0:
+    print("upgrading transformers for Qwen3.5 …")
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-U", "transformers"], check=True)
 
 import nltk
 NLTK_DIR = f"{CACHE}/nltk_data"

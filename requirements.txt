@@ -10,7 +10,7 @@ matplotlib>=3.8
 # Milestone 2 (retrieval, reranking and answer generation; run on a GPU in Colab)
 bm25s==0.2.14
 sentence-transformers>=3.0
-transformers>=4.45
+transformers>=5.24  # Qwen3.5 (final answer model)
 accelerate
 torch
 # Final system: demo (model server + Streamlit app) published through ngrok; run on Colab
