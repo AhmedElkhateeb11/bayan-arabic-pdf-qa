@@ -13,3 +13,9 @@ sentence-transformers>=3.0
 transformers>=4.45
 accelerate
 torch
+# Final system: demo (model server + Streamlit app) published through ngrok; run on Colab
+streamlit==1.68.0
+pyngrok==9.1.5
+fastapi==0.168.2
+uvicorn==0.54.0
+requests>=2.31
