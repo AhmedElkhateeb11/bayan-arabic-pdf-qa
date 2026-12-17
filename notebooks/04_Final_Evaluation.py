@@ -222,7 +222,7 @@ def run_split(df, model, split):
     took = time.time() - t
     n_cached = sum(r["from_cache"] for r in res)
     rows = pd.DataFrame({
-        "config": f"Final · RAG-Hybrid k=5 · {model.split('/')[-1]} · prompt v2", "model": model, "split": split,
+        "config": f"Final · RAG-Hybrid k=5 · {model.split('/')[-1]} · prompt {rag.PROMPT_VERSION}", "model": model, "split": split,
         "question_id": df.question_id.values, "question": df.question.values,
         "question_type": df.question_type.values, "answerable": df.answerable.values,
         "first_output": [r["first_output"] for r in res], "first_problem": [r["problem"] for r in res],

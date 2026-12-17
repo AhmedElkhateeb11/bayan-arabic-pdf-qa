@@ -38,7 +38,7 @@ def closed_book_messages(question: str) -> List[Dict[str, str]]:
 # Changes after the Milestone 2 error analysis: the answer comes first and the passage number after it (no
 # citation-only replies), Arabic only, every item for list questions. One worked example, written for this
 # prompt (not taken from the evaluation set), shows the expected form.
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v2.1"  # v2.1: stricter English check before the repair pass (same prompt as v2)
 SYSTEM_RAG_V2 = (
     "أنت «بيان»، مساعد يجيب عن الأسئلة باللغة العربية الفصحى اعتمادًا فقط على المقاطع المرقّمة المرفقة من وثائق رسمية.\n"
     "القواعد:\n"
@@ -74,6 +74,8 @@ def rag_messages_v2(question: str, passages: Sequence[str], repair: bool = False
 _ARABIC_WORD = re.compile(r"[\u0621-\u064A]{2,}")
 _CJK = re.compile(r"[\u3000-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF]")
 _LATIN_WORD = re.compile(r"[A-Za-z]{3,}")
+_LATIN_RUN = re.compile(r"[A-Za-z]+")
+_GLUED = re.compile(r"[\u0621-\u064A\u064B-\u0652]+[A-Za-z]+|[A-Za-z]+[\u0621-\u064A]+")  # e.g. "التعلّm"
 
 
 _DIGIT = re.compile(r"[0-9\u0660-\u0669\u06F0-\u06F9]")
@@ -84,7 +86,10 @@ def output_problem(text: str, passages: Sequence[str] = ()) -> Optional[str]:
     'cjk': Chinese/Japanese/Korean characters; 'empty': nothing left once citation marks are removed — no Arabic
     word, number or Latin word (citation-only output such as "[1] [2]"); 'latin': three or more Latin words that do
     not occur in the passages (names copied from a passage are allowed), or Latin words and no Arabic at all.
-    Short answers such as "6 أشهر [1]", "3 [3]" or a one-word name are fine. The abstention sentence is fine."""
+    Also 'latin' (v2.1): an English word in an Arabic answer that is not in the passages ("ي Retreat إلى الخلف"; short
+    upper-case acronyms such as "WHO" are allowed), or Latin letters glued to an Arabic word ("التعلّm") that the
+    passages do not contain. Short answers such as "6 أشهر [1]", "3 [3]" or a one-word name are fine. The abstention
+    sentence is fine."""
     clean = _CITE.sub("", text or "").strip()
     if is_abstention(clean):
         return None
@@ -98,6 +103,12 @@ def output_problem(text: str, passages: Sequence[str] = ()) -> Optional[str]:
     foreign = [w for w in latin if w.lower() not in ctx]
     if len(foreign) >= 3 or (foreign and not arabic):
         return "latin"
+    if any(not (w.isupper() and len(w) <= 5) for w in foreign):
+        return "latin"
+    ctx_words = {w.lower() for w in _LATIN_RUN.findall(ctx)}
+    for m in _GLUED.finditer(clean):
+        if _LATIN_RUN.search(m.group()).group().lower() not in ctx_words:
+            return "latin"
     return None
 
 
