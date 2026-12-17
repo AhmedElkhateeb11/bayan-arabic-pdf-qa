@@ -1,0 +1,45 @@
+{
+ "chosen": "M5 (Milestone 2)",
+ "BAYAN_RETRIEVAL": "r1",
+ "tag": "r1",
+ "qualifying": [],
+ "split_model": "Qwen/Qwen2.5-7B-Instruct",
+ "dev_metrics": {
+  "M5 (Milestone 2)": {
+   "Recall@1": 0.7826,
+   "Recall@5": 0.942,
+   "Recall@10": 0.9565,
+   "Full-Recall@5": 0.8961,
+   "Full-Recall@10": 0.9155,
+   "MRR@10": 0.8523,
+   "nDCG@10": 0.8534
+  },
+  "M5 + per-page cap": {
+   "Recall@1": 0.7826,
+   "Recall@5": 0.9275,
+   "Recall@10": 0.942,
+   "Full-Recall@5": 0.8889,
+   "Full-Recall@10": 0.9046,
+   "MRR@10": 0.8494,
+   "nDCG@10": 0.8481
+  },
+  "M5 + question splitting": {
+   "Recall@1": 0.6812,
+   "Recall@5": 0.9275,
+   "Recall@10": 0.942,
+   "Full-Recall@5": 0.8696,
+   "Full-Recall@10": 0.901,
+   "MRR@10": 0.7869,
+   "nDCG@10": 0.8064
+  },
+  "M5 + splitting + cap": {
+   "Recall@1": 0.6812,
+   "Recall@5": 0.913,
+   "Recall@10": 0.9275,
+   "Full-Recall@5": 0.8671,
+   "Full-Recall@10": 0.8901,
+   "MRR@10": 0.784,
+   "nDCG@10": 0.8014
+  }
+ }
+}

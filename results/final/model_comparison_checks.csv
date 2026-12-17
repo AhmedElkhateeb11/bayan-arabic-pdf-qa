@@ -1,0 +1,4 @@
+,recall +0.03,abstention F1 −0.03,false abst. +0.03,F1 −0.02,no problem outputs,≤ 15 s,fits with retrieval
+Qwen3.5-9B,False,False,False,False,True,True,True
+Qwen3.5-4B,True,True,True,True,True,True,True
+ALLaM-7B-Instruct-preview,True,False,True,False,False,True,False

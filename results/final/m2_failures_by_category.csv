@@ -1,0 +1,11 @@
+category,category_name,n,fixed (Qwen2.5-3B-Instruct),fixed (Qwen3.5-4B),correct_now
+A,Citation-only or empty output,9,9,9,8
+B,Language drift (English/Chinese) or garbled words,9,7,9,6
+C,Retrieval miss: no supporting passage in the top 5,16,1,1,1
+D,Wrong evidence: answer taken from a distractor passage or sentence,17,6,11,11
+E,Incomplete answer for list or multi-part questions,8,1,3,3
+F,Off-target or unsupported content,10,5,6,6
+G,Correct answer penalised by the lexical metric,23,8,10,10
+H,False abstention,5,3,4,2
+I,Answered an unanswerable question,2,2,2,0
+all,,99,42,55,47

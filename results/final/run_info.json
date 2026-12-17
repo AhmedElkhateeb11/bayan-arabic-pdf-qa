@@ -1,0 +1,21 @@
+{
+ "mode": "full",
+ "answer_model": "Qwen/Qwen2.5-3B-Instruct",
+ "prompt": "v2.1",
+ "retrieval": "r1",
+ "device": "cuda",
+ "gpu": "NVIDIA L4",
+ "gpu_gb": 23.65915136,
+ "cache_root": "/content/drive/MyDrive/bayan_cache",
+ "cached_answers": 1123,
+ "passages": 6729,
+ "documents": 24,
+ "load_seconds": 152.8,
+ "models": [
+  "Qwen/Qwen2.5-3B-Instruct",
+  "Qwen/Qwen2.5-7B-Instruct",
+  "Qwen/Qwen3.5-4B"
+ ],
+ "batch": 8,
+ "finished": "2026-12-17 23:08:43"
+}
