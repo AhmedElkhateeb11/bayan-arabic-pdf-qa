@@ -6,6 +6,8 @@ Final project for the Natural Language Processing course, Egypt University of In
 
 **Report:** [`docs/Bayan_Final_Report.pdf`](docs/Bayan_Final_Report.pdf) covers the whole project: dataset, EDA, preprocessing, experiments E1–E8, the final system, error analysis and the demo. The two milestone reports as submitted are in [`docs/`](docs/).
 
+**Slides:** [`docs/Bayan_Presentation.pptx`](docs/Bayan_Presentation.pptx), with the script in the speaker notes.
+
 ## Results
 
 All numbers are for the 210 held-out test questions (161 answerable, 49 unanswerable), which were never used for tuning.
@@ -86,7 +88,7 @@ notebooks/                  the six notebooks above (+ .py sources)
 results/milestone2/         Milestone 2 answers and failure list
 results/final/              final answers (dev and test, three models), comparison tables, run info
 scripts/                    corpus screening and evaluation-set scripts
-docs/                       final report, Milestone 1 and 2 reports, report builder (docs/build/)
+docs/                       final report, presentation, Milestone 1 and 2 reports, report builder (docs/build/)
 ```
 
 `passage_id` = `<document_id>_p<pdf page, 4 digits>_<chunk index>`, e.g. `who_10665_383109_p0060_0`. Passage IDs and PDF page numbers are frozen, because the evaluation set refers to them.

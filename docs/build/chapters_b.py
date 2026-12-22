@@ -173,7 +173,7 @@ the GPU together with the retrieval models.</p>""")
 {a['answer recall (num)']:.3f} vs {b['answer recall (num)']:.3f}, abstention F1 {a['abstention F1']:.3f} vs {b['abstention F1']:.3f}, false
 abstention {a['false abstention']:.3f} vs {b['false abstention']:.3f}, {a['one_question_s']:.1f} s per question and {a['peak_gpu_gb']:.1f} GB —
 half the size of the model it replaces. Qwen3.5-9B declined {MC.loc['Qwen3.5-9B', 'false abstention']:.3f} of answerable questions.
-ALLaM-7B never declined an unanswerable question (abstention F1 {MC.loc['ALLaM-7B-Instruct-preview', 'abstention F1']:.3f}), cited poorly
+ALLaM-7B declined only 5 of the 21 unanswerable questions (abstention F1 {MC.loc['ALLaM-7B-Instruct-preview', 'abstention F1']:.3f}), cited poorly
 (citation accuracy {MC.loc['ALLaM-7B-Instruct-preview', 'citation accuracy']:.3f}) and invented an answer for a question about a system the
 documents describe but not its encryption. On GPUs under 20 GB (a T4) the demo falls back to Qwen2.5-3B, which Milestone 2 ran on a T4.</p>""")
 
