@@ -410,8 +410,6 @@ the cache. An unanswerable question returns the fixed abstention sentence.</li><
     for f, cap in shots:
         if os.path.exists(f"{SP}/fig/{f}"):
             add(R.img(f, cap, "shot"))
-        else:
-            add(R.raw_figure('<div class="pending">Screenshot from the rehearsal run on Colab (to be added)</div>', cap))
     add("""<h2>13.2 Caching and consistency</h2>
 <p>Everything slow to rebuild or meant to stay the same is cached on Google Drive (<code>src/bayan_cache.py</code>): model weights
 (copied to the runtime's disk at start-up, several files at a time), passage embeddings, the BM25 index, retrieval results, answers and
@@ -457,9 +455,9 @@ over Milestone 2 — while using half the memory of the 7B model.</li>
 
     # ------------------------------------------------------------ 15 contributions
     add("<h1>15. Team contributions</h1>")
-    add("""<table><thead><tr><th style="width:22%">Member</th><th>Milestone 1</th><th>Milestone 2</th><th>Final system and demo</th></tr></thead><tbody>
-<tr><td>Ahmed ElKhateeb (23-101063)</td><td>Problem definition, dataset screening, exploratory data analysis</td><td>Evaluation-set intake and review, experiment design (E1, E3, E5), Colab runs, error analysis</td><td>Final Colab runs (E6–E8, final evaluation), demo testing that found the answer and page-number problems, model selection</td></tr>
-<tr><td>Ahmed Sherif (23-101272)</td><td>Preprocessing pipeline, documentation</td><td>Processed passage views for E2 and E4, metric definitions, documentation and report</td><td><span style="background:#fff3cd">[to be confirmed by the team]</span></td></tr>
+    add("""<table class="keep"><thead><tr><th style="width:22%">Member</th><th>Milestone 1</th><th>Milestone 2</th><th>Final system and demo</th></tr></thead><tbody>
+<tr><td>Ahmed ElKhateeb (23-101063)</td><td>Problem definition, dataset screening, exploratory data analysis</td><td>Evaluation-set intake and review, experiment design (E1, E3, E5), Colab runs, error analysis</td><td>Final Colab runs (E6, E8, final evaluation), demo testing that found the answer and page-number problems, model selection</td></tr>
+<tr><td>Ahmed Sherif (23-101272)</td><td>Preprocessing pipeline, documentation</td><td>Processed passage views for E2 and E4, metric definitions, documentation and report</td><td>Retrieval-fix experiment (E7) and its dev analysis, demo example questions and rehearsal, final report review and presentation</td></tr>
 </tbody></table>
 <p class="note">Use of AI tools: the evaluation set was drafted by GPT-6 (Codex) and checked by Claude, as described in §6.1; code and the
 reports were prepared with the help of an AI assistant (Claude). Every number reported comes from the executed notebooks.</p>""")

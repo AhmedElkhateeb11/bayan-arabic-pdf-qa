@@ -148,7 +148,7 @@ thead { display: table-header-group; }
 tr { break-inside: avoid; }
 table.keep { break-inside: avoid; }
 table.lead2 td:nth-child(2), table.lead2 th:nth-child(2) { text-align: left; white-space: normal; }
-.note { break-before: avoid; }
+.note { break-before: avoid; break-inside: avoid; }
 th { background: var(--blue); color: #fff; font-weight: 600; text-align: left; padding: 4pt 5pt; vertical-align: bottom; }
 td { padding: 3.4pt 5pt; border-bottom: 1px solid var(--rule); vertical-align: top; }
 table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; white-space: nowrap; }
