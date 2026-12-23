@@ -8,6 +8,8 @@ Final project for the Natural Language Processing course, Egypt University of In
 
 **Video:** [`docs/Bayan_project_showcase.mp4`](docs/Bayan_project_showcase.mp4) (12 min: the presentation, then the demo). [Download it directly](https://github.com/AhmedElkhateeb11/bayan-arabic-pdf-qa/raw/main/docs/Bayan_project_showcase.mp4) if it doesn't play on the page.
 
+**Short film:** [`docs/Bayan_Case_of_the_Missing_Answer.mp4`](docs/Bayan_Case_of_the_Missing_Answer.mp4) (2:38: how Bayan works, told as a detective story, with an AI voice). [Download it directly](https://github.com/AhmedElkhateeb11/bayan-arabic-pdf-qa/raw/main/docs/Bayan_Case_of_the_Missing_Answer.mp4).
+
 **Slides:** [`docs/Bayan_Presentation.pptx`](docs/Bayan_Presentation.pptx), with the script in the speaker notes.
 
 ## Results
@@ -90,7 +92,7 @@ notebooks/                  the six notebooks above (+ .py sources)
 results/milestone2/         Milestone 2 answers and failure list
 results/final/              final answers (dev and test, three models), comparison tables, run info
 scripts/                    corpus screening and evaluation-set scripts
-docs/                       final report, video, presentation, Milestone 1 and 2 reports, report builder (docs/build/)
+docs/                       final report, videos, presentation, Milestone 1 and 2 reports, report builder (docs/build/)
 ```
 
 `passage_id` = `<document_id>_p<pdf page, 4 digits>_<chunk index>`, e.g. `who_10665_383109_p0060_0`. Passage IDs and PDF page numbers are frozen, because the evaluation set refers to them.
